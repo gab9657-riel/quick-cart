@@ -15,6 +15,9 @@
     <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js"
         integrity="sha384-/TgkGk7p307TH7EXJDuUlgG3Ce1UVolAOFopFekQkkXihi5u/6OCvVKyz1W+idaz"
         crossorigin="anonymous"></script>
+    <script src="{% static 'base/htmx/htmx.min.js' %}"></script>
+    <link rel="stylesheet" href="{% static 'base/font-awesome/css/all.min.css' %}">
+    </script>
 </head>
 
 <body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
