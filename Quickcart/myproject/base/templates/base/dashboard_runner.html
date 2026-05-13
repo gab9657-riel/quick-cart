@@ -1,0 +1,19 @@
+{% load static %}
+<div class="dashboard-container">
+    <nav class="top-nav">
+        <div class="user-profile">
+            <h4>Dashboard Statistics</h4>
+        </div>
+        <div class="vendor-inform">
+            <span class="label">VENDOR:</span>
+            <span class="vendor-name">{{ runner.user.username }}</span>
+        </div>
+    </nav>
+    <div class="header-div">
+        <div id="dashboard-stats" hx-get="{% url 'dashboard_stats' runner.id %}" hx-trigger="load, every 10s"
+            hx-swap="innerHTML">
+            {% include "partials/dashboard_stats.html" %}
+        </div>
+    </div>
+
+</div>

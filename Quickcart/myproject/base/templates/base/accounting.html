@@ -1,0 +1,29 @@
+{% load static %}
+<nav class="top-nav">
+    <div class="user-profile">
+        <h4>Accounting Panel</h4>
+    </div>
+    <div class="vendor-inform">
+        <span class="label">VENDOR:</span>
+        <span class="vendor-name">{{ vendor.user.username }}</span>
+    </div>
+</nav>
+<div class="main-layout">
+    <aside class="sidebar">
+        <button class="nav-btn active" hx-get="{% url 'account_today' vendor.id %}" hx-target="#main-content"
+            hx-swap="innerHTML" hx-push-url="true">
+            <span class="icon">🕒</span> TODAY'S ORDERS
+        </button>
+
+        <button class="nav-btn" hx-get="{% url 'accounting_page' vendor.id %}" hx-target="#table-container"
+            hx-swap="innerHTML" hx-push-url="true">
+            <span class="icon">≡</span> ALL ORDERS
+        </button>
+    </aside>
+
+    <div class="content">
+        <div class="table-container" id="table-container">
+            {% include "partials/accounting.html" %}
+        </div>
+    </div>
+</div>

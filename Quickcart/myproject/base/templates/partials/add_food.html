@@ -1,0 +1,12 @@
+{% load static %}
+<form class="form" hx-post="{% url 'save_food' day %}" hx-target="#day-{{ day }}" hx-swap="outerHTML"
+    enctype="multipart/form-data">
+    {% csrf_token %}
+    {% for field in form %}
+    <div class="input">
+        <label>{{ field.label }}</label>
+        {{ field }}
+    </div>
+    {% endfor %}
+    <button type="submit" class="all-btn">Add</button>
+</form>

@@ -1,0 +1,116 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quick Cart</title>
+    <link rel="icon" href="{% static 'base/images/favicon.jpeg' %}">
+    <link rel="stylesheet" href="{% static 'base/css/style.css' %}">
+    <script src="{% static 'base/js/main.js' %}"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.0.1/css/all.min.css"
+        integrity="sha512-2SwdPD6INVrV/lHTZbO2nodKhrnDdJK9/kg2XD1r9uGqPo1cUbujc+IYdlYdEErWNu69gVcYgdxlmVmzTWnetw=="
+        crossorigin="anonymous" referrerpolicy="no-referrer" />
+    <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js"
+        integrity="sha384-/TgkGk7p307TH7EXJDuUlgG3Ce1UVolAOFopFekQkkXihi5u/6OCvVKyz1W+idaz"
+        crossorigin="anonymous"></script>
+</head>
+
+<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+
+    <main id="main-content">
+        {% include content_template %}
+    </main>
+
+    {% include "base/footer.html" %}
+
+
+
+
+    {% if user.is_authenticated and user.vendor %}
+    <nav class="bottom-nav">
+
+        <a hx-get="{% url 'home' %}" class="nav-item active" hx-target="#main-content" hx-swap="innerHTML"
+            hx-push-url="true">
+            <i class="fas fa-home  icon-white"></i>
+            <span>Home</span>
+        </a>
+
+        {% if user.vendor.vendor_type == "runner" %}
+
+        {% if runnerx %}
+        <a hx-get="{% url 'vendor2_orders' runnerx.id %}" class="nav-item" hx-target="#main-content" hx-swap="innerHTML"
+            hx-push-url="true">
+            <i class="fa fa-shopping-cart  icon-white"></i>
+            <span>Orders</span>
+        </a>
+
+        <a hx-get="{% url 'post_page' runnerx.id %}" class="nav-item" hx-target="#main-content" hx-swap="innerHTML"
+            hx-push-url="true">
+            <i class="fa fa-plus icon-white"></i>
+            <span>Post</span>
+        </a>
+
+        <a hx-get="{% url 'dashboard_runner' runnerx.id %}" class="nav-item" hx-target="#main-content"
+            hx-swap="innerHTML" hx-push-url="true">
+            <i class="fa fa-dashboard icon-white"></i>
+            <span>Dashboard</span>
+        </a>
+
+        <a hx-get="{% url 'account_today' runnerx.id %}" class="nav-item" hx-target="#main-content" hx-swap="innerHTML"
+            hx-push-url="true">
+            <i class="fa fa-calculator icon-white"></i>
+            <span>Accounting</span>
+        </a>
+
+        {% endif %}
+
+        {% else %}
+
+        {% if foodx %}
+        <a hx-get="{% url 'vendor1_orders' foodx.id %}" class="nav-item" hx-target="#main-content" hx-swap="innerHTML"
+            hx-push-url="true">
+            <i class="fa fa-shopping-cart icon-white"></i>
+            <span>Orders</span>
+        </a>
+
+        <a hx-get="{% url 'vendor_menu_builder' foodx.id %}" class="nav-item" hx-target="#main-content"
+            hx-swap="innerHTML" hx-push-url="true">
+            <i class="fa fa-plus icon-white"></i>
+            <span>Post</span>
+        </a>
+
+        <a hx-get="{% url 'dashboard_food' foodx.id %}" class="nav-item" hx-target="#main-content" hx-swap="innerHTML"
+            hx-push-url="true">
+            <i class="fa fa-dashboard icon-white"></i>
+            <span>Dashboard</span>
+        </a>
+
+        {% endif %}
+
+        {% endif %}
+
+    </nav>
+    {% endif %}
+
+    <div id="receipt-modal" class="modal" onclick="closeModal()">
+        <div id=modal-content class="modal-content" onclick="event.stopPropagation()">
+        </div>
+    </div>
+
+    {% if messages %}
+    <div class="alert-container">
+        {% for msg in messages %}
+        <div class="toast {{msg.tags}}">
+            <div class="toast-content">
+                <span>{{ msg }}</span>
+            </div>
+            <div class="toast-progress"></div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+</body>
+
+</html>

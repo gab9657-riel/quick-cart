@@ -1,0 +1,12 @@
+{% load static %}
+<form class="form" hx-post="{{ post_url }}" hx-target="#form-container" hx-swap="innerHTML"
+    enctype="multipart/form-data">
+    {% csrf_token %}
+    {% for field in form %}
+    <div class="input">
+        <label>{{ field.label }}</label>
+        {{ field }}
+    </div>
+    {% endfor %}
+    <button type="submit" class="all-btn">{{ button_text|default:"Submit" }}</button>
+</form>

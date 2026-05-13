@@ -1,0 +1,14 @@
+{% load static %}
+<div class="center">
+    <div class="payment-card">
+        <h2>Complete Payment</h2>
+        <p class="pay-statement">Pay to place your order</p>
+        <p><span class="total-mark">Order Price:</span> KES {{ order.base_amount }}</p>
+        <p><span class="total-mark">Maintenance Fee:</span> KES {{ order.commission }}</p>
+        <p><span class="total-mark">Delivery Fee:</span> KES {{ order.delivery_fee }}</p>
+        <p><span class="total-mark">Total:</span> <span class="money">KES {{ order.final_cost }}</span></p>
+        <button class="pay-btn" hx-post="{% url 'initiate_payment' order.id %}" hx-trigger="click" hx-swap="none">
+            Pay with M-Pesa
+        </button>
+    </div>
+</div>

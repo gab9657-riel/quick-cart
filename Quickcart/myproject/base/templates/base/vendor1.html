@@ -1,0 +1,16 @@
+{% load static %}
+<div class="menu-container">
+
+    <div class="vendor-header">
+        <h2>{{ vendor.user.username }}</h2>
+    </div>
+
+    <div class="menu-item">
+        {% if menu %}
+        {% include 'partials/menu_item_toggle.html' %}
+        {% else %}
+        <p>Executive Kitchen is unavailable today</p>
+        {% endif %}
+    </div>
+
+</div>

@@ -1,0 +1,1469 @@
+from django.contrib.auth import authenticate, login
+from django.shortcuts import render, get_object_or_404
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
+from django.shortcuts import render, redirect
+from django.db.models import Sum, Count
+from django.http import HttpResponseForbidden, HttpResponse
+from django.urls import reverse
+from django.utils import timezone
+from .mpesa_utils import initiate_stk_push
+from django.views.decorators.csrf import csrf_exempt
+from django_ratelimit.decorators import ratelimit
+from django.views.decorators.cache import cache_page
+from django.views.decorators.vary import vary_on_headers
+from django.contrib import messages
+from .models import *
+from .forms import *
+from django.contrib.auth import logout
+import json
+import hmac
+import hashlib
+import requests
+from django.http import JsonResponse
+import datetime
+from django.conf import settings
+from decimal import Decimal, ROUND_HALF_UP
+
+
+def ratelimited(request, exception):
+    return HttpResponse("Too many requests.Please wait a bit.", status=429)
+
+
+# Create your views here.
+def terms(request):
+    if request.headers.get("HX-Request"):
+        return render(request, "base/terms.html")
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/terms.html"},
+    )
+
+
+def privacy(request):
+    if request.headers.get("HX-Request"):
+        return render(request, "base/privacy.html")
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/privacy.html"},
+    )
+
+
+def about(request):
+    if request.headers.get("HX-Request"):
+        return render(request, "base/about.html")
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/about.html"},
+    )
+
+
+###   KOPOKOPO PAYMENTS
+def get_k2_access_token():
+    """Gets the OAuth token required for all Kopo Kopo API calls."""
+
+    url = "https://sandbox.kopokopo.com/oauth/token"  # Use live URL for production
+    data = {
+        "client_id": settings.KOPOKOPO_CLIENT_ID,
+        "client_secret": settings.KOPOKOPO_CLIENT_SECRET,
+        "grant_type": "client_credentials",
+    }
+    response = requests.post(url, data=data, timeout=15)
+    return response.json().get("access_token")
+
+
+def trigger_stk_push(order, order_type):
+    token = get_k2_access_token()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content_Type": "application/json",
+        "Accept": "application/json",
+    }
+    payload = {
+        "payment_channel": "M-PESA STK PUSH",
+        "till_number": settings.KOPOKOPO_TILL_NUMBER,
+        "subscriber": {
+            "first_name": order.customer.name or "Customer",
+            "last_name": "User",
+            "phone_number": order.customer.phone,
+            "email": order.customer.email,
+        },
+        "amount": {"currency": "KES", "value": str(order.final_cost)},
+        "metadata": {"order_id": order.id, "order_type": order_type},
+        "_links": {"callback_url": settings.KOPOKOPO_CALLBACK_URL},
+    }
+    response = requests.post(
+        "https://sandbox.kopokopo.com/api/v1/incoming_payments",
+        json=payload,
+        headers=headers,
+        timeout=15,
+    )
+    return response
+
+
+@ratelimit(key="ip", rate="50/h", block=True)
+def initiate_payment(request, pk, order_type):
+    if order_type == "food":
+        order = get_object_or_404(FoodOrder, id=pk)
+    else:
+        order = get_object_or_404(FoodOrder, id=pk)
+
+    recent_payment = Payment.objects.filter(
+        customer=order.customer,
+        created_at__gte=timezone.now() - datetime.timedelta(minutes=3),
+    ).exists()
+
+    if recent_payment:
+        return JsonResponse(
+            {"error": "please wait before requesting another payment"}, status=429
+        )
+
+    response = trigger_stk_push(order, order_type)
+
+    if response.status_code == 201:
+        # Extract the Request ID from the 'location' header
+        resource_url = response.headers.get("location")
+        request_id = resource_url.split("/")[-1]
+        Payment.objects.create(
+            customer=order.customer,
+            food_order=order if order_type == "food" else None,
+            order=order if order_type != "food" else None,
+            amount=order.final_cost,
+            kopokopo_request_id=request_id,
+        )
+        return JsonResponse({"message": "STK Push Sent. Please enter your PIN."})
+    return JsonResponse({"error": "Failed to trigger M-Pesa prompt"}, status=400)
+
+
+@csrf_exempt
+@require_POST
+def kopokopo_webhook(request):
+    if request.method != "POST":
+        return HttpResponse(status=400)
+
+    signature = request.headers.get("X-KopoKopo-Signature")
+    computed_signature = hmac.new(
+        settings.KOPOKOPO_WEBHOOK_SECRET.encode(),
+        request.body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(signature, computed_signature):
+        return HttpResponse(status=401)
+    payload = json.loads(request.body)
+    data = payload.get("data", {})
+    attributes = data.get("attributes", {})
+    request_id = data.get("id")
+    payment = Payment.objects.filter(kopokopo_request_id=request_id).first()
+    if (
+        payment
+        and payment.status != "success"
+        and attributes.get("status") == "Success"
+    ):
+        payment.status = "success"
+        payment.mpesa_reference = attributes.get("transaction_reference")
+        payment.paid_at = timezone.now()
+        payment.save()
+        messages.success(request, "Order placed successfully!")
+
+        order = payment.food_order or payment.order
+        order.status = "paid"
+        order.save()
+        vendor = order.vendor
+
+        Transaction.objects.create(
+            vendor=vendor,
+            payment=payment,
+            amount=payment.amount,
+            type="payment",
+            description="Customer Paid Total",
+        )
+        Transaction.objects.create(
+            vendor=vendor,
+            payment=payment,
+            amount=order.commission,
+            type="commission",
+            description="Platform Commission",
+        )
+        Transaction.objects.create(
+            vendor=vendor,
+            payment=payment,
+            amount=payment.paystack_fees,
+            type="commission",
+            description="Paysatck fee absorbed",
+        )
+
+        vendor_amount = 0
+        if isinstance(order, FoodOrder):
+            vendor_amount = order.total_amount
+
+        elif isinstance(order, TaskOrder):
+            vendor_amount = order.delivery_fee
+
+        Transaction.objects.create(
+            vendor=vendor,
+            payment=payment,
+            amount=vendor_amount,
+            type="vendor_earning",
+            description="Vendor Earning",
+        )
+    return HttpResponse(status=200)
+
+
+@login_required(login_url=login)
+def mark_refund_runner(request, pk):
+    order = get_object_or_404(TaskOrder, id=pk, vendor=request.user)
+    order.needs_refund = not order.needs_refund
+    order.save(request, "partials/", {"order": order})
+    return render()
+
+
+@login_required(login_url=login)
+def mark_refund_food(request, pk):
+    order = get_object_or_404(FoodOrder, id=pk, vendor=request.user)
+    order.needs_refund = not order.needs_refund
+    order.save()
+    return render(request, "partials/", {"order": order})
+
+
+def mark_batch_ready(request, pk):
+    batch = get_object_or_404(Batch, id=pk, runner=request.user.vendor)
+    batch.ready_for_payout = True
+    batch.save()
+    return HttpResponse("Marked Ready")
+
+
+# FOOD PAYMENT PAGE
+def food_payment_page(request, pk):
+    order = get_object_or_404(FoodOrder, id=pk)
+    context = {"order": order}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/payment1.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/payment1.html", **context},
+    )
+
+
+# PAYMENT PAGE
+def payment_page(request, pk):
+    order = TaskOrder.objects.get(id=pk)
+    context = {
+        "order": order,
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/payment2.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/payment2.html", **context},
+    )
+
+
+def payment_status(request, pk):
+    order = get_object_or_404(TaskOrder, id=pk)
+    context = {"order": order}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/payment_status.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/payment_status.html", **context},
+    )
+
+
+######################## BOTH VENDORS ##################################
+# HOME PAGE
+def home(request):
+    vendor = Vendor.objects.all()
+    food = vendor.filter(vendor_type="food").first()
+    runner = vendor.filter(vendor_type="runner").first()
+    vendorx = vendor.first()
+    availability = RunnerAvailability.objects.filter(vendor=runner).first()
+
+    context = {
+        "food": food,
+        "runner": runner,
+        "vendor": vendorx,
+        "availability": availability,
+    }
+
+    if request.headers.get("HX-Request"):
+        return render(request, "base/index.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/index.html", **context},
+    )
+
+
+# SIGN IN VENDORS
+@ratelimit(key="post:username", rate="10/m", block=True)
+@ratelimit(key="ip", rate="10/m", block=True)
+def vendor_login(request):
+    form = VendorLoginForm()
+    if request.method == "POST":
+        form = VendorLoginForm(data=request.POST)
+        if form.is_valid():
+            user = form.get_user()
+            login(request, user)
+            messages.success(request, "Logged in successfully.")
+
+        else:
+            messages.error(request, "Invalid credentials")
+            context = {"form": form}
+            return render(
+                request,
+                "base/main.html",
+                {"content_template": "base/forms.html", **context},
+            )
+
+    context = {
+        "form": form,
+        "post_url": reverse("login"),
+        "button_text": "Login",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+def logout_view(request):
+    logout(request)
+    messages.success(request, "Logged out successfully!")
+    if request.headers.get("HX-Request"):
+        response = HttpResponse()
+        response["HX-Refresh"] = "true"
+        return response
+    return redirect("home")
+
+
+# COMMISSION CALCULATOR
+def calculate_commission(base, delivery=0):
+    total = base + delivery
+    percent_fee = total * Decimal("0.025")
+    flat_fee = Decimal("10")
+    commission = (percent_fee + flat_fee).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+    return commission
+
+
+def normalize_phone(phone):
+    phone = phone.strip().replace(" ", "")
+    if phone.startswith("+"):
+        phone = phone[1:]
+    if phone.startswith("07"):
+        return "254" + phone[1:]
+    if phone.startswith("7") and len(phone) == 9:
+        return "254" + phone
+    if phone.startswith("254"):
+        return phone
+    return phone
+
+
+# VENDOR DASHBOARD
+@login_required(login_url="login/")
+def vendor_dashboard1(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    food = get_object_or_404(Vendor, id=pk, user=request.user)
+    today = timezone.now().date()
+
+    orders = FoodOrder.objects.filter(vendor=food, created_at__date=today)
+    total_orders = orders.count()
+    total_revenue = orders.aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+    total_commission = orders.aggregate(Sum("commission"))["commission__sum"] or 0
+
+    context = {
+        "food": food,
+        "total_orders": total_orders,
+        "total_revenue": total_revenue,
+    }
+
+    if request.headers.get("HX-Request"):
+        return render(request, "base/dashboard_food.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/dashboard_food.html", **context},
+    )
+
+
+############################### EXECUTIVE KITCHEN FLOW ############################################
+DAYS = [
+    (0, "Monday"),
+    (1, "Tuesday"),
+    (2, "Wednesday"),
+    (3, "Thursday"),
+    (4, "Friday"),
+    (5, "Saturday"),
+    (6, "Sunday"),
+]
+
+
+# TOGGLE AVAILABILITY
+@require_POST
+@login_required(login_url="login/")
+def toggle_menu_availability(request, day):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "food":
+        return HttpResponseForbidden()
+
+    vendor = request.user.vendor
+    template, _ = MenuTemplate.objects.get_or_create(vendor=vendor, name="Weekly Menu")
+    items = TemplateItem.objects.filter(template=template, day_of_week=day)
+    is_active = items.filter(is_active=True).exists()
+    items.update(is_active=not is_active)
+    today = timezone.now().date()
+    menu, _ = DailyMenu.objects.get_or_create(vendor=vendor, date=today)
+    updated_items = TemplateItem.objects.filter(template=template, day_of_week=day)
+    for item in updated_items:
+        DailyMenuItem.objects.filter(menu=menu, food_item=item.food_item).update(
+            is_available=not is_active
+        )
+    context = {
+        "day": day,
+        "items": updated_items,
+        "name": dict(DAYS)[day],
+        "menu": menu,
+    }
+    return render(request, "partials/day_block.html", context)
+
+
+@require_POST
+@login_required(login_url="login/")
+def toggle_food_availability(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "food":
+        return HttpResponseForbidden()
+
+    item = get_object_or_404(TemplateItem, id=pk)
+    item.is_active = not item.is_active
+    item.save()
+    vendor = request.user.vendor
+    today = timezone.now().date()
+    menu, _ = DailyMenu.objects.get_or_create(vendor=vendor, date=today)
+    DailyMenuItem.objects.filter(menu=menu, food_item=item.food_item).update(
+        is_available=item.is_active
+    )
+    return render(request, "partials/food_row.html", {"item": item})
+
+
+@require_POST
+def remove_food(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "food":
+        return HttpResponseForbidden()
+
+    item = get_object_or_404(TemplateItem, id=pk)
+    vendor = request.user.vendor
+    day = item.day_of_week
+    template = item.template
+    item.delete()
+    messages.success(request, "Item deleted successfully")
+    items = TemplateItem.objects.filter(template=template, day_of_week=day)
+    today = timezone.now().date()
+    menu, _ = DailyMenu.objects.get_or_create(vendor=vendor, date=today)
+    context = {"items": items, "day": day, "name": dict(DAYS)[day], "menu": menu}
+    return render(request, "partials/day_block.html", context)
+
+
+# POSTING FOOD ITEMS
+@login_required(login_url="login")
+def add_food(request, day):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "food":
+        return HttpResponseForbidden()
+
+    form = FoodItemForm()
+    context = {"form": form, "day": day}
+    return render(request, "partials/add_food.html", context)
+
+
+@login_required(login_url="login")
+def vendor_menu_builder(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "food":
+        return HttpResponseForbidden()
+
+    vendor = get_object_or_404(Vendor, id=pk, vendor_type="food")
+    template, _ = MenuTemplate.objects.get_or_create(vendor=vendor, name="Weekly Menu")
+    items = TemplateItem.objects.filter(template=template)
+    items_by_day = {d: [] for d, _ in DAYS}
+
+    for item in items:
+        items_by_day[item.day_of_week].append(item)
+    today = timezone.now().date()
+    menu, _ = DailyMenu.objects.get_or_create(vendor=vendor, date=today)
+    context = {"days": DAYS, "items_by_day": items_by_day, "menu": menu, "food": vendor}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/vendor1_postpage.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/vendor1_postpage.html", **context},
+    )
+
+
+@login_required(login_url="login")
+def save_food(request, day):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "food":
+        return HttpResponseForbidden()
+
+    vendor = request.user.vendor
+    template, _ = MenuTemplate.objects.get_or_create(vendor=vendor, name="Weekly Menu")
+    form = FoodItemForm(request.POST, request.FILES)
+    if form.is_valid():
+        food = form.save(commit=False)
+        food.vendor = vendor
+        food.save()
+
+        TemplateItem.objects.create(
+            template=template,
+            food_item=food,
+            day_of_week=day,
+            default_price=food.base_price,
+        )
+
+    items = TemplateItem.objects.filter(template=template, day_of_week=day)
+    today = timezone.now().date()
+    menu, _ = DailyMenu.objects.get_or_create(vendor=vendor, date=today)
+    DailyMenuItem.objects.create(
+        menu=menu, food_item=food, price=food.base_price, is_available=True
+    )
+    context = {"items": items, "day": day, "name": dict(DAYS)[day], "menu": menu}
+    return render(request, "partials/day_block.html", context)
+
+
+def generate_daily_menu(vendor):
+    today = timezone.now().date()
+    weekday = today.weekday()
+    template, _ = MenuTemplate.objects.get_or_create(vendor=vendor, name="Weekly Menu")
+    menu, _ = DailyMenu.objects.get_or_create(vendor=vendor, date=today)
+    template_items = TemplateItem.objects.filter(template=template, day_of_week=weekday)
+    for t_item in template_items:
+        d_item, created = DailyMenuItem.objects.get_or_create(
+            menu=menu,
+            food_item=t_item.food_item,
+            defaults={
+                "price": t_item.default_price,
+                "is_available": t_item.is_active,
+            },
+        )
+        if not created:
+            d_item.price = t_item.default_price
+            d_item.is_available = t_item.is_active
+            d_item.save()
+    return menu
+
+
+# MENU DISPLAY
+def vendor1_menu(request, pk):
+    vendor = get_object_or_404(Vendor, vendor_type="food", id=pk)
+    menu = generate_daily_menu(vendor)
+    items = []
+    if menu and menu.is_active:
+        items = menu.items.filter(is_available=True).select_related("food_item")
+    context = {"vendor": vendor, "menu": menu, "items": items}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/vendor1.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/vendor1.html", **context},
+    )
+
+
+# FOOD ORDER VIEW
+@ratelimit(key="ip", rate="20/m", block=True)
+def create_food_order(request, pk):
+    item = get_object_or_404(FoodItem, id=pk, is_active=True)
+    vendor = item.vendor
+    if not vendor.is_available:
+        return render(request, "base/not_available.html")
+
+    menu = DailyMenu.objects.filter(vendor=vendor, date=timezone.now().date()).first()
+    if not menu or not menu.is_active:
+        return render(request, "base/menu_available.html")
+
+    if request.method == "POST":
+        form = FoodOrderForm(request.POST)
+        if form.is_valid():
+            data = form.cleaned_data
+            phone = normalize_phone(data["phone"])
+            customer = Customer.objects.get_or_create(
+                phone=phone, defaults={"name": data["name"]}
+            )
+            quantity = data["quantity"]
+            total = item.base_price * quantity
+            commission = calculate_commission(total, 0)
+            final_cost = commission + total
+
+            order = FoodOrder.objects.create(
+                customer=customer,
+                vendor=vendor,
+                total_amount=total,
+                commission=commission,
+                final_cost=final_cost,
+            )
+            FoodOrderItem.objects.create(
+                order=order, food_item=item, quantity=quantity, price=item.base_price
+            )
+            return redirect("food_payment_page", pk=order.id)
+    else:
+        form = FoodOrderForm()
+    context = {
+        "item": item,
+        "form": form,
+        "post_url": reverse("create_food_order"),
+        "button_text": "Order",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+# FOOD DISPLAY
+@login_required(login_url="login/")
+def food_orders(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "food":
+        return HttpResponseForbidden()
+
+    vendor = get_object_or_404(Vendor, id=pk, user=request.user)
+    orders = (
+        FoodOrderItem.objects.filter(order__vendor=vendor)
+        .select_related("order", "food_item")
+        .order_by("-order__created_at")
+    )
+    total_amount = (
+        orders.aggregate(Sum("order__total_amount"))["order__total_amount__sum"] or 0
+    )
+    total_commission = (
+        orders.aggregate(Sum("order__commission"))["order__commission__sum"] or 0
+    )
+    context = {"orders": orders, "total_amount": total_amount, "food": vendor}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/order_table.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/order_table.html", **context},
+    )
+
+
+############################ OBITES = VENDOR 2 = RUNNER ######################
+
+
+def vendor_dashboard2(request, pk):
+    runner = get_object_or_404(Vendor, id=pk, user=request.user)
+    today = timezone.now().date()
+    orders = TaskOrder.objects.filter(
+        vendor=runner, status="paid", created_at__date=today
+    )
+    total_delivery = orders.aggregate(Sum("delivery_fee"))["delivery_fee__sum"] or 0
+    total_orders = orders.count()
+    completed_orders = orders.filter(delivered=True).count()
+    pending_orders = int(total_orders) - int(completed_orders)
+    total_food_money = orders.aggregate(Sum("base_amount"))["base_amount__sum"] or 0
+    total_revenue = int(total_food_money) + int(total_delivery)
+
+    context = {
+        "runner": runner,
+        "total_revenue": total_revenue,
+        "total_food_money": total_food_money,
+        "total_delivery": total_delivery,
+        "total_orders": total_orders,
+        "completed_orders": completed_orders,
+        "pending_orders": pending_orders,
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/dashboard_runner.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/dashboard_runner.html", **context},
+    )
+
+
+@login_required(login_url="login/")
+def dashboard_stats(request, pk):
+    vendor = get_object_or_404(Vendor, id=pk, user=request.user)
+    today = timezone.now().date()
+    orders = TaskOrder.objects.filter(
+        vendor=vendor, status="paid", created_at__date=today
+    )
+    total_delivery = orders.aggregate(Sum("delivery_fee"))["delivery_fee__sum"] or 0
+    total_orders = orders.count()
+    completed_orders = orders.filter(delivered=True).count()
+    pending_orders = int(total_orders) - int(completed_orders)
+    total_food_money = orders.aggregate(Sum("base_amount"))["base_amount__sum"] or 0
+    total_revenue = int(total_food_money) + int(total_delivery)
+    context = {
+        "total_orders": total_orders,
+        "total_revenue": total_revenue,
+        "total_delivery": total_delivery,
+        "total_food_money": total_food_money,
+        "completed_orders": completed_orders,
+        "pending_orders": pending_orders,
+        "vendor": vendor,
+    }
+    return render(request, "partials/dashboard_stats.html", context)
+
+
+# AVAILABILITY VIEW
+def post_page(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "runner":
+        return HttpResponseForbidden()
+    runner = get_object_or_404(Vendor, id=pk, user=request.user)
+    batches = Batch.objects.filter(runner=runner)
+    sources = ServiceSource.objects.filter(vendor=runner)
+    availability, _ = RunnerAvailability.objects.get_or_create(vendor=runner)
+
+    context = {
+        "runner": runner,
+        "batches": batches,
+        "sources": sources,
+        "availability": availability,
+    }
+
+    if request.headers.get("HX-Request"):
+        return render(request, "base/post.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/post.html", **context},
+    )
+
+
+@require_POST
+def toggle_runner_status(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "runner":
+        return HttpResponseForbidden()
+
+    runner = get_object_or_404(Vendor, id=pk, user=request.user)
+
+    runner.is_available = not runner.is_available
+    runner.save(update_fields=["is_available"])
+    return HttpResponse(status=204)
+
+
+@login_required(login_url="login/")
+def update_runner_availability(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "runner":
+        return HttpResponseForbidden()
+
+    runner = get_object_or_404(Vendor, id=pk, user=request.user)
+    availability, created = RunnerAvailability.objects.get_or_create(vendor=runner)
+    if request.method == "POST":
+
+        availability.restaurant_orders = "restaurant_orders" in request.POST
+        availability.parcel_orders = "parcel_orders" in request.POST
+        availability.shopping_orders = "shopping_orders" in request.POST
+        availability.local_orders = "local_orders" in request.POST
+        availability.save()
+
+    context = {"availability": availability, "runner": runner}
+    return render(request, "partials/runner_availability.html", context)
+
+
+# ORDERS LIST PAGE
+@login_required(login_url="login/")
+def orders_page(request, pk):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "runner":
+        return HttpResponseForbidden()
+
+    vendor = get_object_or_404(Vendor, id=pk, user=request.user)
+    today = timezone.now().date()
+    batches = Batch.objects.filter(runner=vendor)
+    batch = batches.first()
+    # modified(add status="paid" to the filter)
+    orders = TaskOrder.objects.filter(
+        vendor=vendor, status="paid", batch__in=batches, created_at__date=today
+    )
+
+    context = {
+        "runner": vendor,
+        "batch": batch,
+        "batches": batches,
+        "restaurants": orders.filter(task_type="restaurant"),
+        "parcels": orders.filter(task_type="parcel"),
+        "shoppings": orders.filter(task_type="shopping"),
+        "locals": orders.filter(task_type="market"),
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/orders.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/orders.html", **context},
+    )
+
+
+@login_required(login_url="login/")
+def batch_orders(request, pk):
+    batch = get_object_or_404(Batch, id=pk, runner=request.user.vendor)
+    today = timezone.now().date()
+    # (modified add status="paid" to filter please)
+    orders = TaskOrder.objects.filter(
+        batch=batch, status="paid", created_at__date=today
+    ).select_related("customer", "restaurant", "source")
+    restaurant_total = (
+        orders.filter(task_type="restaurant").aggregate(Sum("base_amount"))[
+            "base_amount__sum"
+        ]
+        or 0
+    )
+
+    parcel_total = (
+        orders.filter(task_type="parcel").aggregate(Sum("base_amount"))[
+            "base_amount__sum"
+        ]
+        or 0
+    )
+
+    shopping_total = (
+        orders.filter(task_type="shopping").aggregate(Sum("base_amount"))[
+            "base_amount__sum"
+        ]
+        or 0
+    )
+
+    local_total = (
+        orders.filter(task_type="market").aggregate(Sum("base_amount"))[
+            "base_amount__sum"
+        ]
+        or 0
+    )
+
+    batch_total = orders.aggregate(Sum("base_amount"))["base_amount__sum"] or 0
+
+    context = {
+        "batch": batch,
+        "restaurants": orders.filter(task_type="restaurant"),
+        "parcels": orders.filter(task_type="parcel"),
+        "shoppings": orders.filter(task_type="shopping"),
+        "locals": orders.filter(task_type="market"),
+        "restaurant_total": restaurant_total,
+        "parcel_total": parcel_total,
+        "shopping_total": shopping_total,
+        "local_total": local_total,
+        "batch_total": batch_total,
+    }
+    return render(request, "partials/batch_orders.html", context)
+
+
+@require_POST
+def clear_batch(request, pk):
+    batch = get_object_or_404(Batch, id=pk, runner=request.user.vendor)
+    batch.orders.update(batch=None)
+    messages.success(request, "Batch cleared!")
+    context = {
+        "batch": batch,
+        "restaurants": [],
+        "parcels": [],
+        "shoppings": [],
+        "locals": [],
+        "restaurant_total": 0,
+        "parcel_total": 0,
+        "shopping_total": 0,
+        "local_total": 0,
+        "batch_total": 0,
+    }
+    return render(request, "partials/batch_orders.html", context)
+
+
+# POSTING RESTAURANTS
+@login_required(login_url="login/")
+def create_restaurant(request):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "runner":
+        return HttpResponseForbidden()
+
+    form = RestaurantForm(request.POST or None, request.FILES or None)
+    if request.method == "POST" and form.is_valid():
+        restaurant = form.save(commit=False)
+        restaurant.vendor = request.user.vendor
+        restaurant.save()
+        messages.success(request, "Order places successfully!")
+        return redirect("create_restaurant")
+
+    context = {
+        "form": form,
+        "post_url": reverse("create_restaurant"),
+        "button_text": "Create",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+@require_POST
+def remove_restaurant(request, pk):
+    vendor = request.user.vendor
+    restaurant = get_object_or_404(Restaurant, id=pk, vendor=vendor)
+    restaurant.delete()
+    return HttpResponse("")
+
+
+@require_POST
+def remove_menu_item(request, pk):
+    vendor = request.user.vendor
+    menu_item = get_object_or_404(RunnerMenuItem, id=pk, vendor=vendor)
+    menu_item.delete()
+    return HttpResponse("")
+
+
+@require_POST
+def remove_source(request, pk):
+    vendor = request.user.vendor
+    source = get_object_or_404(ServiceSource, id=pk, vendor=vendor)
+    source.delete()
+    return HttpResponse("")
+
+
+@require_POST
+def remove_batch(request, pk):
+    vendor = request.user.vendor
+    batch = get_object_or_404(Batch, id=pk, runner=vendor)
+    batch.delete()
+    return HttpResponse("")
+
+
+@login_required(login_url="login/")
+def create_batches(request):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "runner":
+        return HttpResponseForbidden()
+
+    form = BatchForm()
+    if request.method == "POST":
+        form = BatchForm(request.POST)
+        if form.is_valid():
+            batch = form.save(commit=False)
+            batch.runner = request.user.vendor
+            form.save()
+            messages.success(request, "Batch created successfully!")
+
+            return redirect("create_batches")
+
+    context = {
+        "form": form,
+        "post_url": reverse("create_batches"),
+        "button_text": "Create",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+@require_POST
+def toggle_batch(request, pk):
+    batch = get_object_or_404(Batch, id=pk, runner=request.user.vendor)
+    batch.is_active = not batch.is_active
+    messages.success(request, "Updated!")
+    batch.save(update_fields=["is_active"])
+    context = {"batch": batch}
+    return render(request, "partials/button.html", context)
+
+
+# POSTING FOOD ITEMS
+@login_required(login_url="login/")
+def post_food2(request):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "runner":
+        return HttpResponseForbidden()
+
+    form = RunnerMenuItemForm(request.POST or None, request.FILES or None)
+    if request.method == "POST" and form.is_valid():
+        item = form.save(commit=False)
+        item.vendor = request.user.vendor
+        item.save()
+        messages.success(request, "Food posted!")
+        return redirect("post_food2")
+    context = {
+        "form": form,
+        "post_url": reverse("post_food2"),
+        "button_text": "Post",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+# RESTAURANT MENU PAGE
+def restaurant_menu(request, pk):
+    restaurant = Restaurant.objects.get(id=pk)
+    items = RunnerMenuItem.objects.filter(restaurant=restaurant, is_available=True)
+    context = {"restaurant": restaurant, "items": items}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/menu.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/menu.html", **context},
+    )
+
+
+# DISPLAY RESTAURANTS
+def restaurant_display(request):
+    restaurants = Restaurant.objects.all()
+    context = {"restaurants": restaurants}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/restaurant.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/restaurant.html", **context},
+    )
+
+
+# POSTING SERVICE SOURCE
+@login_required(login_url="login/")
+def create_source(request):
+    if not hasattr(request.user, "vendor"):
+        return HttpResponseForbidden()
+
+    if request.user.vendor.vendor_type != "runner":
+        return HttpResponseForbidden()
+
+    form = ServiceSourceForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        source = form.save(commit=False)
+        source.vendor = request.user.vendor
+        source.save()
+        messages.success(request, "Source created")
+        return redirect("create_source")
+    context = {
+        "form": form,
+        "post_url": reverse("create_source"),
+        "button_text": "Create",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+# SHARED ORDER POSTING
+def create_runner_order(
+    name,
+    phone,
+    hostel,
+    task_type,
+    base_amount,
+    delivery_fee,
+    batch,
+    restaurant=None,
+    source=None,
+    source_name=None,
+):
+    customer, _ = Customer.objects.get_or_create(phone=phone, defaults={"name": name})
+    runner = Vendor.objects.filter(vendor_type="runner").first()
+    if not runner or not runner.is_available:
+        raise Exception("No active runner")
+
+    availability = RunnerAvailability.objects.filter(vendor=runner).first()
+
+    if task_type == "restaurant" and not availability.restaurant_orders:
+        raise Exception("Restaurant orders unavailable")
+
+    if task_type == "parcel" and not availability.parcel_orders:
+        raise Exception("Parcel orders unavailable")
+
+    if task_type == "shopping" and not availability.shopping_orders:
+        raise Exception("Shopping orders unavailable")
+
+    if task_type == "market" and not availability.local_orders:
+        raise Exception("Local orders unavailable")
+
+    if not batch or batch.is_full() or not batch.is_active:
+        raise Exception("Batch unavailable")
+
+    commission = calculate_commission(base_amount, delivery_fee)
+    total = base_amount + commission + delivery_fee
+
+    order = TaskOrder.objects.create(
+        customer=customer,
+        vendor=runner,
+        task_type=task_type,
+        hostel=hostel,
+        restaurant=restaurant,
+        source=source,
+        source_name=source_name,
+        batch=batch,
+        commission=commission,
+        delivery_fee=delivery_fee,
+        base_amount=base_amount,
+        final_cost=total,
+    )
+
+    return order
+
+
+# RESTAURANT ORDERS
+@ratelimit(key="ip", rate="20/m", block=True)
+def create_restaurant_order(request, pk):
+    item = get_object_or_404(RunnerMenuItem, id=pk)
+    restaurant = item.restaurant
+    runner = Vendor.objects.filter(vendor_type="runner").first()
+
+    if request.method == "POST":
+        form = RestaurantOrderForm(request.POST, runner=runner)
+
+        if form.is_valid():
+            data = form.cleaned_data
+            quantity = data["quantity"]
+            base_total = item.price * quantity
+
+            phone = normalize_phone(data["phone"])
+
+            order = create_runner_order(
+                name=data["name"],
+                phone=phone,
+                hostel=data["hostel"],
+                task_type="restaurant",
+                base_amount=base_total,
+                delivery_fee=restaurant.delivery_fee,
+                batch=data["batch"],
+                restaurant=restaurant,
+            )
+
+            RunnerOrderItem.objects.create(
+                order=order,
+                name=item.name,
+                quantity=quantity,
+                price=item.price,
+            )
+
+            return redirect("vendor2_payment", pk=order.id)
+    else:
+        form = RestaurantOrderForm(runner=runner)
+
+    context = {
+        "item": item,
+        "form": form,
+        "post_url": reverse("restaurant_order", kwargs={"pk": item.id}),
+        "button_text": "Order",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+# PARCEL ORDERS
+@ratelimit(key="ip", rate="20/m", block=True)
+def create_parcel_order(request):
+    runner = Vendor.objects.filter(vendor_type="runner").first()
+
+    if request.method == "POST":
+        form = ParcelOrderForm(request.POST, request.FILES, runner=runner)
+
+        if form.is_valid():
+            data = form.cleaned_data
+            phone = normalize_phone(data["phone"])
+            source = data["source"]
+
+            order = create_runner_order(
+                name=data["name"],
+                phone=phone,
+                hostel=data["hostel"],
+                task_type="parcel",
+                base_amount=0,
+                delivery_fee=source.delivery_fee,
+                batch=data["batch"],
+                source=source,
+            )
+
+            ParcelDetail.objects.create(
+                order=order,
+                pickup_code=data["pickup_code"],
+                proof_image=data["proof_image"],
+            )
+
+            return redirect("vendor2_payment", pk=order.id)
+    else:
+        form = ParcelOrderForm(runner=runner)
+
+    context = {
+        "form": form,
+        "post_url": reverse("parcel_order"),
+        "button_text": "Request",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+# SHOPPING ORDERS
+@ratelimit(key="ip", rate="20/m", block=True)
+def create_shopping_order(request):
+    runner = Vendor.objects.filter(vendor_type="runner").first()
+
+    if request.method == "POST":
+        form = ShoppingOrderForm(request.POST, request.FILES, runner=runner)
+
+        if form.is_valid():
+            data = form.cleaned_data
+            phone = normalize_phone(data["phone"])
+            source = data["source"]
+
+            order = create_runner_order(
+                name=data["name"],
+                phone=phone,
+                hostel=data["hostel"],
+                task_type="shopping",
+                base_amount=data["estimated_cost"],
+                delivery_fee=source.delivery_fee,
+                batch=data["batch"],
+                source=source,
+            )
+
+            ShoppingItem.objects.create(
+                order=order,
+                shopping_list_image=data["shopping_list_image"],
+                note=data.get("note"),
+            )
+
+            return redirect("vendor2_payment", pk=order.id)
+    else:
+        form = ShoppingOrderForm(runner=runner)
+
+    context = {
+        "form": form,
+        "post_url": reverse("shopping_order"),
+        "button_text": "Order",
+    }
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+# KM SHOPPING
+@ratelimit(key="ip", rate="20/m", block=True)
+def create_local_order(request):
+    runner = Vendor.objects.filter(vendor_type="runner").first()
+
+    if request.method == "POST":
+        form = LocalOrderForm(request.POST, runner=runner)
+
+        if form.is_valid():
+            data = form.cleaned_data
+            phone = normalize_phone(data["phone"])
+
+            order = create_runner_order(
+                name=data["name"],
+                phone=phone,
+                hostel=data["hostel"],
+                task_type="market",
+                base_amount=data["price"],
+                delivery_fee=25,
+                batch=data["batch"],
+            )
+
+            LocalOrderItem.objects.create(
+                order=order,
+                quantity=data["quantity"],
+                hotel=data["location"],
+                name=data["item_name"],
+            )
+            return redirect("vendor2_payment", pk=order.id)
+    else:
+        form = LocalOrderForm(runner=runner)
+
+    context = {
+        "form": form,
+        "post_url": reverse("local_order"),
+        "button_text": "Order",
+    }
+
+    if request.headers.get("HX-Request"):
+        return render(request, "base/forms.html", context)
+
+    return render(
+        request, "base/main.html", {"content_template": "base/forms.html", **context}
+    )
+
+
+@require_POST
+@login_required(login_url="login/")
+def toggle_picked(request, pk):
+    order = get_object_or_404(TaskOrder, id=pk, vendor=request.user.vendor)
+    order.picked = not order.picked
+    order.save(update_fields=["picked"])
+    return HttpResponse(status=204)
+
+
+@require_POST
+@login_required(login_url="login/")
+def toggle_delivered(request, pk):
+    order = get_object_or_404(TaskOrder, id=pk, vendor=request.user.vendor)
+    order.delivered = not order.delivered
+    order.save(update_fields=["delivered"])
+    return HttpResponse(status=204)
+
+
+def accounting_page(request, pk):
+    vendor = get_object_or_404(Vendor, id=pk, user=request.user)
+    orders = (
+        TaskOrder.objects.filter(vendor=vendor, status="paid")
+        .select_related("customer", "restaurant", "source")
+        .prefetch_related(
+            "restaurant_items", "shopping_items", "local_items", "parcel_details"
+        )
+        .order_by("-created_at")
+    )
+    context = {"orders": orders, "vendor": vendor}
+    if request.headers.get("HX-Request"):
+        return render(request, "partials/accounting.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "partials/accounting.html", **context},
+    )
+
+
+def account_today(request, pk):
+    vendor = get_object_or_404(Vendor, id=pk, user=request.user)
+    today = timezone.now().date()
+    # add (status="paid" to te accounting page please)
+    orders = (
+        TaskOrder.objects.filter(vendor=vendor, status="paid", created_at__date=today)
+        .select_related("customer", "restaurant", "source")
+        .prefetch_related(
+            "restaurant_items", "shopping_items", "local_items", "parcel_details"
+        )
+        .order_by("-created_at")
+    )
+    context = {"orders": orders, "vendor": vendor}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/accounting.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/accounting.html", **context},
+    )
+
+
+def upload_receipt(request, pk):
+    order = get_object_or_404(TaskOrder, id=pk, vendor=request.user.vendor)
+    if request.method == "POST" and request.FILES.get("receipt"):
+        order.receipt_image = request.FILES["receipt"]
+        order.receipt_uploaded_at = timezone.now()
+        order.save()
+        messages.success(request, "Receipt Uploaded")
+    return render(request, "partials/receipt_cell.html", {"order": order})
+
+
+def view_image(request, pk, image_type):
+    order = get_object_or_404(TaskOrder, id=pk, vendor=request.user.vendor)
+    image = None
+    if image_type == "receipt":
+        image = order.receipt_image
+
+    elif image_type == "parcel":
+        parcel = order.parcel_details.first()
+        if parcel:
+            image = parcel.proof_image
+
+    elif image_type == "shopping":
+        shopping = order.shopping_items.first()
+        if shopping:
+            image = shopping.shopping_list_image
+
+    return render(request, "partials/receipt_modal.html", {"image": image})
+
+
+def delete_receipt(request, pk):
+    order = get_object_or_404(TaskOrder, id=pk, vendor=request.user.vendor)
+    if order.receipt_image:
+        order.receipt_image.delete(save=False)
+    order.receipt_image = None
+    order.receipt_uploaded_at = None
+    order.save()
+    context = {"order": order}
+    return render(request, "partials/receipt_cell.html", context)

@@ -1,0 +1,234 @@
+{% load static %}
+<div class="batch-tabs">
+    <button hx-post="{% url 'clear_batch' batch.id %}" hx-target="#orders-container" hx-swap="innerHTML"
+        class="all-btn">Clear</button>
+    <div id="batch-toggle-{{ batch.id }}">{% include 'partials/button.html' %}</div>
+    <button hx-post="{% url 'batch_settlement' batch.id %}" hx-swap="outerHTML" class="all-btn">Request Payment</button>
+</div>
+
+<div class="mobile-container">
+    <section class="table-section totals">
+        <h3>TOTAL EARNED PER SECTION</h3>
+        <p><span class="total-mark">RESTAURANT TOTAL:</span> KES {{ restaurant_total }}</p>
+        <p><span class="total-mark">LOCAL TOTAL:</span> KES {{ local_total }}</p>
+        <p><span class="total-mark">SHOPPING TOTAL:</span> KES {{ shopping_total }}</p>
+        <p><span class="total-mark">PARCEL TOTAL:</span> KES {{ parcel_total }}</p>
+        <p><span class="total-mark">BATCH TOTAL:</span> KES {{ batch_total }}</p>
+    </section>
+
+    <section class="table-section">
+        <h3>Kahawa Sukari Orders</h3>
+        <div class="table-container">
+            <table class="order-table">
+                <thead>
+                    <tr>
+                        <th>Picked</th>
+                        <th>Delivered</th>
+                        <th>Restaurant</th>
+                        <th>Hostel</th>
+                        <th>Item</th>
+                        <th>Customer</th>
+                        <th>Number</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for order in restaurants %}
+                    <tr id="order-{{ order.id }}">
+                        <td>
+                            <input type="checkbox" {% if order.picked %}checked{% endif %}
+                                hx-post="{% url 'toggle_picked' order.id %}" hx-trigger="change">
+                        </td>
+                        <td>
+                            <input type="checkbox" {% if order.delivered %}checked{% endif %}
+                                hx-post="{% url 'toggle_delivered' order.id %}" hx-trigger="change">
+                        </td>
+                        <td>{{ order.restaurant.name }}</td>
+                        <td>{{ order.hostel }}</td>
+                        <td>
+                            {% for item in order.restaurant_items.all %}
+                            {{ item.name }} X {{ item.quantity }}
+                            {% empty %}
+                            No items
+                            {% endfor %}
+                        </td>
+                        <td>{{ order.customer.name }}</td>
+                        <td>
+                            <p onclick="copyPhone('{{ order.customer.phone }}')" style="cursor: pointer;">
+                                📞 call customer</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="table-section">
+        <h3>KM orders</h3>
+        <div class="table-container">
+            <table class="order-table">
+                <thead>
+                    <tr>
+                        <th>Picked</th>
+                        <th>Delivered</th>
+                        <th>Hotel</th>
+                        <th>Hostel</th>
+                        <th>Item</th>
+                        <th>Customer</th>
+                        <th>Number</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for order in locals %}
+                    <tr id="order-{{ order.id }}">
+                        <td>
+                            <input type="checkbox" {% if order.picked %}checked{% endif %}
+                                hx-post="{% url 'toggle_picked' order.id %}" hx-trigger="change">
+                        </td>
+                        <td>
+                            <input type="checkbox" {% if order.delivered %}checked{% endif %}
+                                hx-post="{% url 'toggle_delivered' order.id %}" hx-trigger="change">
+                        </td>
+                        <td>
+                            {% for item in order.local_items.all %}
+                            {{ item.hotel }}
+                            {% endfor %}
+                        </td>
+                        <td>{{order.hostel}}</td>
+                        <td>
+                            {% for item in order.local_items.all %}
+                            {{ item.name }} X {{ item.quantity }}
+                            {% endfor %}
+                        </td>
+                        <td>{{ order.customer.name }}</td>
+                        <td>
+                            <p onclick="copyPhone('{{ order.customer.phone }}')" style="cursor: pointer;">
+                                📞 call customer</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+
+
+    <section class="card-section">
+        {% for order in shoppings %}
+        <div class="shopping-card" id="order-{{ order.id }}">
+
+            <div class="card-header">
+                <span class="customer-name">{{ order.customer.name }}</span>
+                <div class="phone-action" onclick="copyPhone('{{ order.customer.phone }}')">
+                    <span class="phone-icon">📞</span>
+                    <span class="phone-text">Call</span>
+                </div>
+            </div>
+
+            <div class="card-body">
+
+                <div class="detail-item">
+                    <label>Store</label>
+                    <p>{{ order.source.name }}</p>
+                </div>
+
+                <div class="detail-item">
+                    <label>Hostel</label>
+                    <p>{{ order.hostel }}</p>
+                </div>
+
+                <div class="image-section">
+                    <span>Shopping list</span>
+                    <button onclick="openModal()" class="view-btn" hx-get="{% url 'view_image' order.id 'shopping' %}"
+                        hx-target="#modal-content">
+                        VIEW
+                    </button>
+                </div>
+
+            </div>
+
+            <div class="card-footer">
+
+                <label class="toggle-zone">
+                    <input type="checkbox" {% if order.picked %}checked{% endif %}
+                        hx-post="{% url 'toggle_picked' order.id %}" hx-trigger="change">
+                    <span class="toggle-label">Picked</span>
+                </label>
+
+                <label class="toggle-zone">
+                    <input type="checkbox" {% if order.delivered %}checked{% endif %}
+                        hx-post="{% url 'toggle_delivered' order.id %}" hx-trigger="change">
+                    <span class="toggle-label">Delivered</span>
+                </label>
+
+            </div>
+
+        </div>
+        {% endfor %}
+    </section>
+
+
+    <section class="card-section">
+        {% for order in parcels %}
+        <div class="shopping-card" id="order-{{ order.id }}">
+
+            <div class="card-header">
+                <span class="customer-name">{{ order.customer.name }}</span>
+                <div class="phone-action" onclick="copyPhone('{{ order.customer.phone }}')">
+                    <span class="phone-icon">📞</span>
+                    <span class="phone-text">Call</span>
+                </div>
+            </div>
+
+            <div class="card-body">
+                <div class="detail-item">
+                    <label>Hostel:</label>
+                    <p>{{ order.hostel }}</p>
+                </div>
+
+                <div class="detail-item">
+                    <label>Pickup code:</label>
+                    {% for parcel in order.parcel_details.all %}
+                    <p>{{ parcel.pickup_code }}</p>
+                    {% endfor %}
+                </div>
+
+                <div class="detail-item">
+                    <label>Office:</label>
+                    <p>{{ order.source.name }}</p>
+                </div>
+
+                <div class="image-section">
+                    <span>Message</span>
+                    <button onclick="openModal()" class="some-btn" hx-get="{% url 'view_image' order.id 'parcel' %}"
+                        hx-target="#modal-content">
+                        view
+                    </button>
+                </div>
+
+            </div>
+
+            <div class="card-footer">
+
+                <label class="toggle-zone">
+                    <input type="checkbox" {% if order.picked %}checked{% endif %}
+                        hx-post="{% url 'toggle_picked' order.id %}" hx-trigger="change">
+                    <span class="toggle-label">Picked</span>
+                </label>
+
+                <label class="toggle-zone">
+                    <input type="checkbox" {% if order.delivered %}checked{% endif %}
+                        hx-post="{% url 'toggle_delivered' order.id %}" hx-trigger="change">
+                    <span class="toggle-label">Delivered</span>
+                </label>
+
+            </div>
+
+        </div>
+        {% endfor %}
+    </section>
+
+</div>

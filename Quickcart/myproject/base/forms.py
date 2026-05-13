@@ -1,0 +1,148 @@
+from .models import *
+from django import forms
+from django.contrib.auth.forms import AuthenticationForm
+
+
+class VendorAdminForm(forms.ModelForm):
+    username = forms.CharField()
+    password = forms.CharField(widget=forms.PasswordInput)
+
+    class Meta:
+        model = Vendor
+        fields = ["phone", "vendor_type", "till_number"]
+
+    def save(self, commit=True):
+        user = User.objects.create_user(
+            username=self.cleaned_data["username"],
+            password=self.cleaned_data["password"],
+        )
+        vendor = super().save(commit=False)
+        vendor.user = user
+        if commit:
+            vendor.save()
+
+        return vendor
+
+
+class BaseOrderForm(forms.Form):
+    name = forms.CharField(max_length=255)
+    phone = forms.CharField(max_length=20, help_text="format 07xxxxxxxx")
+    hostel = forms.CharField(max_length=255)
+    batch = forms.ModelChoiceField(
+        queryset=Batch.objects.none(), empty_label="Select Batch"
+    )
+
+    def __init__(self, *args, **kwargs):
+        runner = kwargs.pop("runner", None)
+        print("In init.py of batches")
+        super().__init__(*args, **kwargs)
+        if runner:
+            print("runner found")
+            batches = Batch.objects.filter(runner=runner, is_active=True)
+            if batches:
+                print("batches")
+            else:
+                print("runner has no batches")
+            available_batch_ids = [b.id for b in batches if not b.is_full()]
+            if available_batch_ids:
+                print("available batches")
+            else:
+                print("problem here")
+            self.fields["batch"].queryset = batches.filter(id__in=available_batch_ids)
+            if not self.fields["batch"].queryset.exists():
+                print("No available batches")
+                self.fields["batch"].help_text = "No batches currently available"
+
+
+class RestaurantOrderForm(BaseOrderForm):
+    quantity = forms.IntegerField(min_value=1, initial=1)
+
+
+class ParcelOrderForm(BaseOrderForm):
+    source = forms.ModelChoiceField(
+        queryset=ServiceSource.objects.filter(source_type="parcel"),
+        empty_label="Select Parcel Location",
+    )
+    pickup_code = forms.CharField(max_length=255)
+    proof_image = forms.ImageField(help_text="Upload screenshot message from store")
+
+
+class ShoppingOrderForm(BaseOrderForm):
+    source = forms.ModelChoiceField(
+        queryset=ServiceSource.objects.filter(source_type="supermarket"),
+        empty_label="Select Store",
+    )
+    shopping_list_image = forms.ImageField(
+        help_text="Upload a clear shopping list image please"
+    )
+    notes = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    estimated_cost = forms.DecimalField(max_digits=10, decimal_places=2)
+
+
+class LocalOrderForm(BaseOrderForm):
+    item_name = forms.CharField(max_length=255)
+    quantity = forms.IntegerField(min_value=1, initial=1)
+    location = forms.CharField(max_length=255)
+    price = forms.DecimalField(max_digits=10, decimal_places=2)
+
+
+class RestaurantForm(forms.ModelForm):
+    class Meta:
+        model = Restaurant
+        fields = ["name", "logo"]
+
+
+class ServiceSourceForm(forms.ModelForm):
+    class Meta:
+        model = ServiceSource
+        fields = ["name", "source_type", "delivery_fee"]
+
+
+class FoodOrderForm(forms.Form):
+    name = forms.CharField(max_length=255)
+    phone = forms.CharField(max_length=20)
+    hostel = forms.CharField(max_length=255)
+    quantity = forms.IntegerField(min_value=1, initial=1)
+
+
+class VendorLoginForm(AuthenticationForm):
+    username = forms.CharField(max_length=255)
+    password = forms.CharField(max_length=255)
+
+
+class FoodItemForm(forms.ModelForm):
+    class Meta:
+        model = FoodItem
+        fields = ["name", "image", "base_price", "is_active"]
+
+
+class RestaurantForm(forms.ModelForm):
+    class Meta:
+        model = Restaurant
+        fields = ["name", "logo", "delivery_fee"]
+
+
+class RunnerMenuItemForm(forms.ModelForm):
+    restaurant = forms.ModelChoiceField(
+        queryset=Restaurant.objects.all(),
+        empty_label="Select Restaurant",
+    )
+
+    class Meta:
+        model = RunnerMenuItem
+        fields = ["name", "image", "restaurant", "price", "is_available"]
+
+
+class ServiceSourceForm(forms.ModelForm):
+    class Meta:
+        model = ServiceSource
+        fields = ["name", "source_type", "delivery_fee"]
+
+
+class BatchForm(forms.ModelForm):
+    class Meta:
+        model = Batch
+        fields = ["name", "max_orders", "is_active"]

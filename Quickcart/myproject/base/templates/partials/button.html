@@ -1,0 +1,9 @@
+{% load static %}
+<button class="all-btn" hx-post="{% url 'toggle_batch' batch.id %}" hx-target="#batch-toggle-{{ batch.id }}"
+    hx-swap="outerHTML">
+    {% if batch.is_active %}
+    Deactivate Batch
+    {% else %}
+    Activate Batch
+    {% endif %}
+</button>

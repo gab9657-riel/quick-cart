@@ -1,0 +1,62 @@
+{% load static %}
+<table class="accounting-table">
+    <thead>
+        <tr>
+            <th>CUSTOMER</th>
+            <th>ORDER</th>
+            <th>ORDER COST</th>
+            <th>DELIVERY FEE</th>
+            <th>COMMISSION</th>
+            <th>DATE</th>
+            <th>ORDER RECEIPT</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for order in orders %}
+        <tr {% if order.receipt_image %} class="row-complete" {% else %} class="row-missing" {% endif %}>
+            <td data-label="CUSTOMER">{{ order.customer.name }}</td>
+            <td data-label="ORDER">
+                {% if order.task_type == "restaurant" %}
+                {% for item in order.restaurant_items.all %}
+                <div style="display: flex; flex-direction: column;">
+                    <p>{{ item.name }}</p>
+                </div>
+                {% empty %}
+                <span>No items</span>
+                {% endfor %}
+
+                {% elif order.task_type == "shopping" %}
+                <div style="display: flex; flex-direction: column;">
+                    <button onclick="openModal()" class="some-btn" hx-get="{% url 'view_image' order.id 'shopping' %}"
+                        hx-target="#modal-content">view shopping
+                        list</button>
+                </div>
+
+                {% elif order.task_type == "parcel" %}
+                <div style="display: flex; flex-direction: column;">
+                    <p>Parcel Code: {{ order.pickup_code }}</p>
+                    <button onclick="openModal()" class="some-btn" hx-get="{% url 'view_image' order.id 'parcel' %}"
+                        hx-target="#modal-content">view parcel
+                        message</button>
+                </div>
+
+
+                {% elif order.task_type == "market" %}
+                {% for item in order.local_items.all %}
+                <div style="display: flex; flex-direction: column;">
+                    <p>{{ item.name }} x{{ item.quantity }}</p>
+                </div>
+                {% empty %}
+                <span>No items</span>
+                {% endfor %}
+                {% endif %}
+            </td>
+            <td data-label="ORDER COST">{{ order.base_amount }}</td>
+            <td data-label="DELIVERY FEE">{{ order.delivery_fee }}</td>
+            <td data-label="COMMISSION">{{ order.commission }}</td>
+            <td data-label="DATE">{{ order.created_at|date:"M d, Y H:i" }}</td>
+            <td data-label="ORDER RECEIPT" id="receipt-{{ order.id }}">{% include "partials/receipt_cell.html" %}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>

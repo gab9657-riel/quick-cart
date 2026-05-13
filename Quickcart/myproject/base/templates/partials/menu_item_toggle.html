@@ -1,0 +1,18 @@
+{% load static %}
+{% for item in items %}
+
+<div class="card-img menu">
+    <img src="{{ item.food_item.image.url }}" alt="" loading="lazy">
+    <span class="price">KES {{ item.price }}</span>
+</div>
+
+<div class="item-details">
+    <p>{{ item.food_item.name }}</p>
+</div>
+
+<div>
+    <button class="all-btn" hx-get="{% url 'order_food' item.id %}" hx-target="#main-content"
+        hx-push-url="true">Order</button>
+</div>
+
+{% endfor %}

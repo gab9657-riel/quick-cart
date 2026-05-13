@@ -1,0 +1,25 @@
+<div id="day-{{ day }}" class="day-wrapper">
+    <div class="day-header">
+        <h3 class="day-name">{{ name }}</h3>
+        <div id="menu-toggle-{{ day }}">
+            <button class="btn btn-status" hx-post="{% url 'menu_availability' day %}"
+                hx-target="#menu-toggle-{{ day }}" hx-swap="outerHTML">
+                Menu Today: {{ menu.is_active|yesno:"ON,OFF" }}
+            </button>
+        </div>
+    </div>
+
+    <div class="food-list">
+        {% for item in items %}
+        {% include 'partials/food_row.html' %}
+        {% empty %}
+        <p style="text-align: center; color: var(--text-dim); font-size: 0.9rem; padding: 20px;">
+            No food items added for this day
+        </p>
+        {% endfor %}
+    </div>
+    <button class="btn btn-add-food" hx-get="{% url 'add_food' day %}" hx-target="#form-{{ day }}" hx-swap="innerHTML">
+        + Add Food
+    </button>
+    <div id="form-{{ day }}" class="form-slot"></div>
+</div>

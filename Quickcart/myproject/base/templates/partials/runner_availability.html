@@ -1,0 +1,41 @@
+{% load static %}
+<form hx-post="{% url 'runner_availability' runner.id %}" hx-target="#runner-availability" hx-swap="outerHTML">
+    {% csrf_token %}
+
+    <div class="option-row">
+        <span class="option-label">Restaurant Orders</span>
+        <label class="switch">
+            <input type="checkbox" name="restaurant_orders" {% if availability.restaurant_orders %}checked{% endif %}>
+            <span class="slider"></span>
+        </label>
+
+    </div>
+
+    <div class="option-row">
+        <span class="option-label">Parcel Orders</span>
+        <label class="switch">
+            <input type="checkbox" name="parcel_orders" {% if availability.parcel_orders %}checked{% endif %}>
+            <span class="slider"></span>
+        </label>
+    </div>
+
+    <div class="option-row">
+        <span class="option-label">Shopping Orders</span>
+        <label class="switch">
+            <input type="checkbox" name="shopping_orders" {% if availability.shopping_orders %}checked{% endif %}>
+            <span class="slider"></span>
+        </label>
+
+    </div>
+
+    <div class="option-row">
+        <span class="option-label">KM Orders</span>
+        <label class="switch">
+            <input type="checkbox" name="local_orders" {% if availability.local_orders %}checked{% endif %}>
+            <span class="slider"></span>
+        </label>
+    </div>
+
+    <button type="submit" class="submit-btn">Update Availability</button>
+
+</form>

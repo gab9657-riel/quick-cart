@@ -1,0 +1,59 @@
+{% load static %}
+<footer class="footer">
+    <div class="container-footer">
+        <div class="row-footer">
+
+            <div class="footer-col">
+                <h4>Company</h4>
+                <ul>
+                    <li><a hx-get="{% url 'about' %}" hx-swap="innerHTML" hx-target="#main-content"
+                            hx-push-url="true">about us</a></li>
+                    <li><a hx-get="{% url 'privacy' %}" hx-swap="innerHTML" hx-target="#main-content"
+                            hx-push-url="true">privacy policy</a></li>
+                    <li><a hx-get="{% url 'terms' %}" hx-swap="innerHTML" hx-target="#main-content"
+                            hx-push-url="true">terms and conditions</a></li>
+                </ul>
+            </div>
+
+            <!--<div class="footer-col">
+                <h4>Get Help</h4>
+                <ul>
+                    <li><a href="">FAQ</a></li>
+                    <li><a href="">shipping</a></li>
+                    <li><a href="">returns</a></li>
+                    <li><a href="">order status</a></li>
+                    <li><a href="">payment options</a></li>
+                </ul>
+            </div>-->
+
+            <div class="footer-col">
+                <h4>Online Shop</h4>
+                <ul>
+                    {% if foodx %}
+                    <li><a hx-get="{% url 'menu' foodx.id %}" hx-target="#main-content" hx-swap="innerHTML"
+                            hx-push-url="true">Executive Kitchen</a></li>
+                    {% endif %}
+                    <li><a hx-get="{% url 'display_restaurants' %}" hx-target="#main-content" hx-swap="innerHTML"
+                            hx-push-url="true">Restaurant Orders</a></li>
+                    <li><a hx-get="{% url 'shopping_order' %}" hx-target="#main-content" hx-swap="innerHTML"
+                            hx-push-url="true">Shopping Errand</a></li>
+                    <li><a hx-get="{% url 'parcel_order' %}" hx-target="#main-content" hx-swap="innerHTML"
+                            hx-push-url="true">Parcel Pickup</a></li>
+                    <li><a hx-get="{% url 'local_order' %}" hx-target="#main-content" hx-swap="innerHTML"
+                            hx-push-url="true">Local Orders(KM)</a></li>
+                </ul>
+            </div>
+
+            <div class="footer-col">
+                <h4>Follow Us</h4>
+                <div class="social-links">
+                    <a href=""><i class="fab fa-facebook"></i></a>
+                    <a href=""><i class="fab fa-twitter"></i></a>
+                    <a href=""><i class="fab fa-instagram"></i></a>
+                    <a href=""><i class="fab fa-whatsapp"></i></a>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</footer>

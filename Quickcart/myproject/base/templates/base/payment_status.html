@@ -1,0 +1,11 @@
+{% load static %}
+<div class="center" hx-get="{% url 'payment_status' order.id %}" hx-trigger="every 3s" hx-swap="innerHTML">
+    <h2>Payment Status</h2>
+    {% if order.status == "paid" %}
+    <p>Payment Successful</p>
+    {% elif order.status == pending %}
+    <p>Waiting for payment confirmation</p>
+    {% else %}
+    <p>Payment Failed</p>
+    {% endif %}
+</div>

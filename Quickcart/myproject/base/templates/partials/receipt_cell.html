@@ -1,0 +1,24 @@
+{% if order.needs_refund %}
+<span class="status-refund">
+    Refunded
+</span>
+{% elif order.receipt_image %}
+<div class="receipt-actions">
+    <button onclick="openModal()" hx-get="{% url 'view_image' order.id 'receipt' %}" hx-target="#modal-content"
+        class="mini-btn">
+        view receipt
+    </button>
+    <button hx-post="{% url 'delete_receipt' order.id %}" hx-target="#receipt-{{ order.id }}" hx-swap="innerHTML"
+        class="mini-btn danger-zone">
+        Delete
+    </button>
+</div>
+{% else %}
+<form hx-post="{% url 'upload_receipt' order.id %}" hx-target="#receipt-{{ order.id }}" hx-swap="innerHTML"
+    hx-trigger="change from:input[type='file']" hx-encoding="multipart/form-data" enctype="multipart/form-data"
+    class="receipt-form">
+
+    <input type="file" name="receipt" id="receipt-file-{{ order.id }}" class="hidden-input" required>
+    <label for="receipt-file-{{ order.id }}" class="mini-btn add-btn"> + add</label>
+</form>
+{% endif %}

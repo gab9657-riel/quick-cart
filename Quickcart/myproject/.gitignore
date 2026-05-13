@@ -1,0 +1,41 @@
+# ---- Python ----
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite3
+
+# ---- Virtual environment ----
+venv/
+env/
+
+# ---- Django ----
+staticfiles/
+media/
+*.log
+*.pot
+*.pyc
+__pycache__/
+db.sqlite3
+
+# ---- Environment & Secrets ----
+.env
+*.env
+.env.*
+
+# ---- VSCode / IDEs ----
+.vscode/
+.idea/
+
+# ---- OS Files ----
+.DS_Store
+Thumbs.db
+
+# ---- Migrations (optional if you want clean repo first time)
+base/migrations/
+# (Uncomment above line if you want to exclude migration files for now)
+
+frontend/
+py.py
+db.sqlite

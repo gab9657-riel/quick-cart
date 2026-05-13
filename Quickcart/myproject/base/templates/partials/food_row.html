@@ -1,0 +1,11 @@
+<div class="food-item" id="food-{{ item.id }}" style="display: flex; justify-content: space-evenly;">
+    <span class="food-info">{{ item.food_item.name }}</span>
+    <button class="btn btn-status" hx-post="{% url 'food_availability' item.id %}" hx-target="#food-{{ item.id }}"
+        hx-swap="outerHTML">
+        {{ item.is_active|yesno:"ON,OFF" }}
+    </button>
+    <button class="btn btn-remove" hx-post="{% url 'remove_food' item.id %}" hx-target="#day-{{ item.day_of_week }}"
+        hx-swap="outerHTML">
+        <i class="fa fa-trash icon-black"></i>
+    </button>
+</div>

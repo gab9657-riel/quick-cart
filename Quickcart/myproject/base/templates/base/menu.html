@@ -1,0 +1,30 @@
+{% load static %}
+<div class="vendor-header">
+    <h2>{{ restaurant.name }}</h2>
+    <span class="status-tag">Open</span>
+</div>
+
+<div class="menu-container">
+    {% for item in items %}
+
+    <div class="menu-item" id="item-{{ item.id }}">
+        <div class="card-img menu">
+            <img src="{{ item.image.url }}" alt="{{ item.name }}" loading="lazy">
+            <span class="price">{{ item.price }}</span>
+        </div>
+
+        <div class="item-details">
+            <p>{{ item.name }}</p>
+        </div>
+        {% if user.is_authenticated and user.vendor %}
+        <button hx-delete="{% url 'remove_menu_item' item.id %}" hx-swap="outerHTML" hx-target="item-{{ item.id }}"
+            hx-confirm="Are you sure you want to delete this?" class="mini-btn"><i
+                class="fa fa-trash icon-black"></i></button>
+        {% else %}
+        <button class="all-btn" hx-get="{% url 'restaurant_order' item.id %}" hx-target="#main-content"
+            hx-push-url="true" hx-push-url="true">Order</button>
+        {% endif %}
+    </div>
+
+    {% endfor %}
+</div>

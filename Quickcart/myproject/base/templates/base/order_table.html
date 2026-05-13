@@ -1,0 +1,40 @@
+{% load static %}
+<nav class="top-nav">
+    <div class="user-profile">
+        <h4>Order Tracking</h4>
+    </div>
+    <div class="vendor-inform">
+        <span class="label">VENDOR:</span>
+        <span class="vendor-name">{{ food.user.username }}</span>
+    </div>
+</nav>
+<div class="header-div">
+
+    <div class="table-container">
+        <table class="order-table">
+            <thead>
+                <tr>
+                    <th>Food Order</th>
+                    <th>Customer name</th>
+                    <th>Customer phone number</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for order in orders %}
+                <tr>
+                    <td>{{ order.food_order.name }}</td>
+                    <td>{{ order.order.customer.name }}</td>
+                    <td>
+                        <p onclick="copyPhone('{{ order.order.customer.phone }}')" style="cursor: pointer;">📞 call
+                            customer
+                        </p>
+                    </td>
+                </tr>
+
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+</div>

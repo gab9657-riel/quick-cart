@@ -1,0 +1,124 @@
+{% load static %}
+<nav class="header">
+    <div class="nav-container">
+        <div class="logo-box">
+            <img src="{% static 'base/images/logo.jpeg' %}" alt="quick cart" class="nav-logo">
+        </div>
+        <div class="nav-actions">
+            {% if request.user.is_authenticated %}
+            <button class="all-btn" hx-get="{% url 'logout' %}">
+                Logout
+            </button>
+            {% else %}
+            <button class="all-btn" hx-get="{% url 'login' %}" hx-target="#main-content" hx-swap="innerHTML"
+                hx-push-url="true">
+                Login
+            </button>
+            {% endif %}
+        </div>
+    </div>
+</nav>
+
+<div class="app-container">
+
+    <!--<section class="featured-vendor">
+        <h2>EXECUTIVE KITCHEN</h2>
+        <div class="vendor-card">
+            <div class="badge">Verified Chef</div>
+            <div class="vendor-info">
+                <div class="chef-img"><img src="{% static 'base/images/kitchen.jpeg' %}" alt="image" loading="lazy">
+                </div>
+                <div class="chef-details">
+                    <h3>Where taste meets prestige.</h3>
+                    <p>Orders close at 2:00 PM. Delivery by 7:00 PM</p>
+                    <p>Pick up your orders at Nyayo gate</p>
+                    <p><strong>Free delivery</strong></p>
+                    <small>Check out today's menu 😅 👉</small>
+                </div>
+
+                {% if food.is_available %}
+                <button hx-get="{% url 'menu' food.id %}" hx-target="#main-content" hx-push-url="true" class="all-btn"
+                    style="margin-top: 10px; max-width: 200px;">
+                    Executive Kitchen
+                </button>
+                {% else %}
+                <span class="not-there">Unavailable</p>
+                    {% endif %}
+
+
+            </div>
+        </div>
+
+    </section>-->
+
+    <section class="featured-vendor">
+        <h2>OBITES</h2>
+
+        <div class="service-grid">
+            <div class="card">
+                <div class="card-img"><img src="{% static 'base/images/food.jpg' %}" alt="image" loading="lazy"></div>
+                <h3>Food Delivery</h3>
+                <p>KFC, Dominos...</p>
+
+                {% if runner.is_available and availability.restaurant_orders %}
+                <button hx-get="{% url 'display_restaurants' %}" hx-target="#main-content" hx-push-url="true"
+                    class="all-btn">Order
+                    Now</button>
+                {% else %}
+                <span class="not-there">Unavailable Today</span>
+                {% endif %}
+
+            </div>
+
+            <div class="card">
+                <div class="card-img"><img src="{% static 'base/images/box.jpg' %}" alt="image" loading="lazy"></div>
+                <h3>Parcel Pickup</h3>
+                <p>Jumia, Kilimall...</p>
+
+                {% if runner.is_available and availability.parcel_orders %}
+                <button hx-get="{% url 'parcel_order' %}" hx-target="#main-content" hx-push-url="true"
+                    class="all-btn">Track
+                    Now</button>
+                {% else %}
+                <span class="not-there">Unavailable Today</span>
+                {% endif %}
+
+            </div>
+
+            <div class="card">
+                <div class="card-img"><img src="{% static 'base/images/shopping.webp' %}" alt="image" loading="lazy">
+                </div>
+                <h3>Personal Shopping</h3>
+                <p>Naivas, Quickmart...</p>
+
+                {% if runner.is_available and availability.shopping_orders %}
+                <button hx-get="{% url 'shopping_order' %}" hx-target="#main-content" hx-push-url="true"
+                    class="all-btn">
+                    Start List
+                </button>
+                {% else %}
+                <span class="not-there">Unavailable Today</span>
+                {% endif %}
+            </div>
+
+            <div class="card">
+                <div class="card-img"><img src="{% static 'base/images/enjoying-street-food-fest.jpg' %}" alt="image"
+                        loading="lazy">
+                </div>
+                <h3>KM Shopping</h3>
+                <p>Place of your choice...</p>
+
+                {% if runner.is_available and availability.local_orders %}
+                <button hx-get="{% url 'local_order' %}" hx-target="#main-content" hx-push-url="true" class="all-btn">
+                    Place Order
+                </button>
+                {% else %}
+                <span class="not-there">Unavailable Today</span>
+                {% endif %}
+            </div>
+
+
+        </div>
+    </section>
+
+</div>

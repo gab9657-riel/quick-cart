@@ -1,0 +1,32 @@
+{% load static %}
+<div class="stats-grid">
+    <div class="stat-card sales-success">
+        <span>Total sales</span>
+        <div class="value">{{ total_revenue }}</div>
+    </div>
+
+    <div class="stat-card sales-success">
+        <span>Money for order items</span>
+        <div class="value">{{ total_food_money }}</div>
+    </div>
+
+    <div class="stat-card sales-success">
+        <span>Delivery fees</span>
+        <div class="value">{{ total_delivery }}</div>
+    </div>
+
+    <div class="stat-card order-stat">
+        <span>Total Orders</span>
+        <div class="value">{{ total_orders }}</div>
+    </div>
+
+    <div class="stat-card order-stat">
+        <span>Completed Orders</span>
+        <div class="value">{{ completed_orders }}</div>
+    </div>
+
+    <div class="stat-card order-stat">
+        <span>Pending Orders</span>
+        <div class="value">{{ pending_orders }}</div>
+    </div>
+</div>
