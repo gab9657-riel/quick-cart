@@ -20,9 +20,9 @@ items.forEach(item => {
     });
 });
 //####################################################################################################
-const items = document.querySelectorAll('.nav-btn');
+const itemsNav = document.querySelectorAll('.nav-btn');
 
-items.forEach(item => {
+itemsNav.forEach(item => {
     item.addEventListener('click', function() {
         // 1. Remove 'active' class from whoever has it currently
         const currentActive = document.querySelector('.nav-btn.active');
