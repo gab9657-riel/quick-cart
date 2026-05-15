@@ -161,13 +161,13 @@ if os.getenv("DJANGO_ENV") == "production" and REDIS_URL:
         },
     }
 
-else:
-    CACHES = {
-        "default": {
-            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
-            "LOCATION": "my_cache_table",
-        }
-    }
+# else:
+#    CACHES = {
+#        "default": {
+#            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+#            "LOCATION": "my_cache_table",
+#        }
+#    }
 RATELIMIT_ENABLE = True
 RATELIMIT_CACHE = "default"
 RATELIMIT_USE_CACHE = "default"

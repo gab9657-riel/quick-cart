@@ -312,6 +312,13 @@ def vendor_login(request):
             user = form.get_user()
             login(request, user)
             messages.success(request, "Logged in successfully.")
+            if request.headers.get("HX-Request"):
+                response = HttpResponse()
+                response["HX-Redirect"] = request.path  # Redirect to current page
+                return response
+
+            # If it's a standard request, use a normal redirect
+            return redirect(request.path)
 
         else:
             messages.error(request, "Invalid credentials")
