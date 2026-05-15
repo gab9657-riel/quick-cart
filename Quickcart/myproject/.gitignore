@@ -33,7 +33,7 @@ db.sqlite3
 Thumbs.db
 
 # ---- Migrations (optional if you want clean repo first time)
-base/migrations/
+#base/migrations/
 # (Uncomment above line if you want to exclude migration files for now)
 
 frontend/

@@ -25,11 +25,23 @@ class VendorAdminForm(forms.ModelForm):
 
 
 class BaseOrderForm(forms.Form):
-    name = forms.CharField(max_length=255)
-    phone = forms.CharField(max_length=20, help_text="format 07xxxxxxxx")
-    hostel = forms.CharField(max_length=255)
+    name = forms.CharField(
+        max_length=255,
+        required=True,
+    )
+    phone = forms.CharField(
+        max_length=20,
+        help_text="format 07xxxxxxxx",
+        required=True,
+    )
+    hostel = forms.CharField(
+        max_length=255,
+        required=True,
+    )
     batch = forms.ModelChoiceField(
-        queryset=Batch.objects.none(), empty_label="Select Batch"
+        queryset=Batch.objects.none(),
+        empty_label="Select Batch",
+        required=True,
     )
 
     def __init__(self, *args, **kwargs):
@@ -62,31 +74,56 @@ class ParcelOrderForm(BaseOrderForm):
     source = forms.ModelChoiceField(
         queryset=ServiceSource.objects.filter(source_type="parcel"),
         empty_label="Select Parcel Location",
+        required=True,
     )
-    pickup_code = forms.CharField(max_length=255)
-    proof_image = forms.ImageField(help_text="Upload screenshot message from store")
+    pickup_code = forms.CharField(
+        max_length=255,
+        required=True,
+    )
+    proof_image = forms.ImageField(
+        help_text="Upload screenshot message from store",
+        required=True,
+    )
 
 
 class ShoppingOrderForm(BaseOrderForm):
     source = forms.ModelChoiceField(
         queryset=ServiceSource.objects.filter(source_type="supermarket"),
         empty_label="Select Store",
+        required=True,
     )
     shopping_list_image = forms.ImageField(
-        help_text="Upload a clear shopping list image please"
+        required=True, help_text="Upload a clear shopping list image please"
     )
     notes = forms.CharField(
         required=False,
         widget=forms.Textarea(attrs={"rows": 3}),
     )
-    estimated_cost = forms.DecimalField(max_digits=10, decimal_places=2)
+    estimated_cost = forms.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        required=True,
+    )
 
 
 class LocalOrderForm(BaseOrderForm):
-    item_name = forms.CharField(max_length=255)
-    quantity = forms.IntegerField(min_value=1, initial=1)
-    location = forms.CharField(max_length=255)
-    price = forms.DecimalField(max_digits=10, decimal_places=2)
+    item_name = forms.CharField(
+        max_length=255,
+        required=True,
+    )
+    quantity = forms.IntegerField(
+        min_value=1,
+        initial=1,
+    )
+    location = forms.CharField(
+        max_length=255,
+        required=True,
+    )
+    price = forms.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        required=True,
+    )
 
 
 class RestaurantForm(forms.ModelForm):
@@ -102,10 +139,23 @@ class ServiceSourceForm(forms.ModelForm):
 
 
 class FoodOrderForm(forms.Form):
-    name = forms.CharField(max_length=255)
-    phone = forms.CharField(max_length=20)
-    hostel = forms.CharField(max_length=255)
-    quantity = forms.IntegerField(min_value=1, initial=1)
+    name = forms.CharField(
+        max_length=255,
+        required=True,
+    )
+    phone = forms.CharField(
+        max_length=20,
+        required=True,
+    )
+    hostel = forms.CharField(
+        max_length=255,
+        required=True,
+    )
+    quantity = forms.IntegerField(
+        min_value=1,
+        initial=1,
+        required=True,
+    )
 
 
 class VendorLoginForm(AuthenticationForm):
@@ -129,6 +179,7 @@ class RunnerMenuItemForm(forms.ModelForm):
     restaurant = forms.ModelChoiceField(
         queryset=Restaurant.objects.all(),
         empty_label="Select Restaurant",
+        required=True,
     )
 
     class Meta:

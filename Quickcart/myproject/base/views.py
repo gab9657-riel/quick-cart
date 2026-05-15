@@ -82,7 +82,7 @@ def trigger_stk_push(order, order_type):
     token = get_k2_access_token()
     headers = {
         "Authorization": f"Bearer {token}",
-        "Content_Type": "application/json",
+        "Content-Type": "application/json",
         "Accept": "application/json",
     }
     payload = {
@@ -112,7 +112,7 @@ def initiate_payment(request, pk, order_type):
     if order_type == "food":
         order = get_object_or_404(FoodOrder, id=pk)
     else:
-        order = get_object_or_404(FoodOrder, id=pk)
+        order = get_object_or_404(TaskOrder, id=pk)
 
     recent_payment = Payment.objects.filter(
         customer=order.customer,
@@ -149,9 +149,9 @@ def kopokopo_webhook(request):
 
     signature = request.headers.get("X-KopoKopo-Signature")
     computed_signature = hmac.new(
-        settings.KOPOKOPO_WEBHOOK_SECRET.encode(),
-        request.body,
-        hashlib.sha256,
+        key=settings.KOPOKOPO_WEBHOOK_SECRET.encode(),
+        msg=request.body,
+        digestmod=hashlib.sha256,
     ).hexdigest()
 
     if not hmac.compare_digest(signature, computed_signature):
@@ -190,13 +190,6 @@ def kopokopo_webhook(request):
             amount=order.commission,
             type="commission",
             description="Platform Commission",
-        )
-        Transaction.objects.create(
-            vendor=vendor,
-            payment=payment,
-            amount=payment.paystack_fees,
-            type="commission",
-            description="Paysatck fee absorbed",
         )
 
         vendor_amount = 0
