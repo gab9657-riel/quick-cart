@@ -12,7 +12,9 @@
     <div class="batch-tabs">
         {% for batch in batches %}
         <button class="tab-btn" hx-get="{% url 'batch_orders' batch.id %}" hx-target="#orders-container"
-            hx-swap="innerHTML">{{ batch.name }}</button>
+            hx-swap="innerHTML" hx-on:click="document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active')); 
+                this.classList.add('active');
+            ">{{ batch.name }}</button>
         {% endfor %}
     </div>
 

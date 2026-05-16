@@ -3,7 +3,10 @@
     <button hx-post="{% url 'clear_batch' batch.id %}" hx-target="#orders-container" hx-swap="innerHTML"
         class="all-btn">Clear</button>
     <div id="batch-toggle-{{ batch.id }}">{% include 'partials/button.html' %}</div>
-    <button hx-post="{% url 'batch_settlement' batch.id %}" hx-swap="outerHTML" class="all-btn">Request Payment</button>
+    <p style="padding-left: 30px;">
+        <span style="color: orange;">Total Orders:</span>
+        <span style="font-size: 1.2rem; color: orangered;">{{ batch_total }}</span>
+    </p>
 </div>
 
 <div class="mobile-container">

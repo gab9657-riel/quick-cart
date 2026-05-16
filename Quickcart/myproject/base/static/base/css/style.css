@@ -595,7 +595,33 @@ select:focus {
 
 
 /* menu */
+.vendor-header{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 90%;
+}
+.vendor-header h2{
+    font-size: 2rem;
+}
 
+.status-tag{
+    color: white;
+    font-weight: bold;
+    border-radius: 8px;
+    font-size: 1.5rem;
+    padding: 10px 24px;
+    background-color: #44ff33;
+    box-shadow: 0 4px 15px rgba(0, 255, 21, 0.3);
+}
+.menu-container{
+    padding-top: 50px;
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+    justify-content: center;
+    align-items: center;
+}
 .menu-item{
     width: 300px;
     background: var(--card-bg);
@@ -723,6 +749,8 @@ select:focus {
 /* orders page */
 .batch-tabs{
     display: flex;
+    align-items: center;
+    justify-content: center;
     gap: 10px;
     margin-bottom: 20px;
     position: sticky;
@@ -733,7 +761,7 @@ select:focus {
 }
 
 .tab-btn{
-    flex: 1;
+    max-width: 200px;
     padding: 12px;
     background: #333;
     border: none;
@@ -771,7 +799,8 @@ header {
 .card-section{
     padding-bottom: 50px;
 }
-.table-section .totals{
+.table-section.totals{
+    width: 100%;
     display: flex;
     flex-direction: column;
     gap: 20px;

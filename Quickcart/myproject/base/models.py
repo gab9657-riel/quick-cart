@@ -104,7 +104,7 @@ class Batch(models.Model):
         return self.total_orders() >= self.max_orders
 
     def __str__(self):
-        return f"{self.name} - {self.runner.user.username}"
+        return f"{self.name}"
 
 
 class FoodOrder(models.Model):

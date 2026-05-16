@@ -16,7 +16,10 @@
         </button>
 
         <button class="nav-btn" hx-get="{% url 'accounting_page' vendor.id %}" hx-target="#table-container"
-            hx-swap="innerHTML" hx-push-url="true">
+            hx-swap="innerHTML" hx-push-url="true" hx-on:click="
+                document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active')); 
+                this.classList.add('active');
+            ">
             <span class="icon">≡</span> ALL ORDERS
         </button>
     </aside>

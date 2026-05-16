@@ -857,6 +857,7 @@ def orders_page(request, pk):
 @login_required(login_url="login/")
 def batch_orders(request, pk):
     batch = get_object_or_404(Batch, id=pk, runner=request.user.vendor)
+    batch_total = batch.total_orders()
     today = timezone.now().date()
     # (modified add status="paid" to filter please)
     orders = TaskOrder.objects.filter(
@@ -894,6 +895,7 @@ def batch_orders(request, pk):
 
     context = {
         "batch": batch,
+        "batch_total": batch_total,
         "restaurants": orders.filter(task_type="restaurant"),
         "parcels": orders.filter(task_type="parcel"),
         "shoppings": orders.filter(task_type="shopping"),
@@ -914,6 +916,7 @@ def clear_batch(request, pk):
     messages.success(request, "Batch cleared!")
     context = {
         "batch": batch,
+        "batch_total": 0,
         "restaurants": [],
         "parcels": [],
         "shoppings": [],
