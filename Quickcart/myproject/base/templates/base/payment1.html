@@ -4,7 +4,7 @@
     <p>Food Cost: KES {{ order.total_amount }}</p>
     <p>Maintenance fee: KES {{ order.commission }}</p>
     <p>Total: KES {{ order.final_cost }}</p>
-    <button class="pay-btn" hx-post="{% url 'initiate_payment' order.id %}" hx-trigger="click" hx-swap="none">
+    <button class="pay-btn" hx-post="{% url 'initiate_payment' order.id 'food' %}" hx-trigger="click" hx-swap="none">
         Pay with M-Pesa
     </button>
 </div>

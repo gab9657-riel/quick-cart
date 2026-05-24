@@ -1,0 +1,11 @@
+<form class="form" hx-post="{% url 'edit_menu' item.id %}" hx-target="#item-{{ item.id }}" hx-swap="outerHTML"
+    hx-encoding="multipart/form-data" id="item-{{ item.id }}" enctype="multipart/form-data">
+    {% csrf_token %}
+    {% for field in form %}
+    <div class="input">
+        <label>{{ field.label }}</label>
+        {{ field }}
+    </div>
+    {% endfor %}
+    <button type="submit" class="all-btn">Update</button>
+</form>

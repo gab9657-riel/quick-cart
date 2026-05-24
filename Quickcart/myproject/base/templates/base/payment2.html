@@ -7,7 +7,8 @@
         <p><span class="total-mark">Maintenance Fee:</span> KES {{ order.commission }}</p>
         <p><span class="total-mark">Delivery Fee:</span> KES {{ order.delivery_fee }}</p>
         <p><span class="total-mark">Total:</span> <span class="money">KES {{ order.final_cost }}</span></p>
-        <button class="pay-btn" hx-post="{% url 'initiate_payment' order.id %}" hx-trigger="click" hx-swap="none">
+        <button class="pay-btn" hx-post="{% url 'initiate_payment' order.id 'runner' %}" hx-trigger="click"
+            hx-swap="none">
             Pay with M-Pesa
         </button>
     </div>

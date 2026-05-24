@@ -1,0 +1,12 @@
+<form class="form" hx-post="{% url 'edit_restaurant' restaurant.id %}" hx-target="#restaurant-{{ restaurant.id }}"
+    hx-swap="outerHTML" hx-encoding="multipart/form-data" enctype="multipart/form-data"
+    id="restaurant-{{ restaurant.id }}">
+    {% csrf_token %}
+    {% for field in form %}
+    <div class="input">
+        <label>{{ field.label }}</label>
+        {{ field }}
+    </div>
+    {% endfor %}
+    <button type="submit" class="all-btn">Update</button>
+</form>

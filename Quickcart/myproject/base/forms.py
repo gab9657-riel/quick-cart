@@ -184,7 +184,15 @@ class RunnerMenuItemForm(forms.ModelForm):
 
     class Meta:
         model = RunnerMenuItem
-        fields = ["name", "image", "restaurant", "price", "is_available"]
+        fields = [
+            "name",
+            "image",
+            "description",
+            "category",
+            "restaurant",
+            "price",
+            "is_available",
+        ]
 
 
 class ServiceSourceForm(forms.ModelForm):

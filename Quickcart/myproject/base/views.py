@@ -7,7 +7,6 @@ from django.db.models import Sum, Count
 from django.http import HttpResponseForbidden, HttpResponse
 from django.urls import reverse
 from django.utils import timezone
-from .mpesa_utils import initiate_stk_push
 from django.views.decorators.csrf import csrf_exempt
 from django_ratelimit.decorators import ratelimit
 from django.views.decorators.cache import cache_page
@@ -19,6 +18,7 @@ from django.contrib.auth import logout
 import json
 import hmac
 import hashlib
+import base64
 import requests
 from django.http import JsonResponse
 import datetime
@@ -64,47 +64,36 @@ def about(request):
     )
 
 
-###   KOPOKOPO PAYMENTS
-def get_k2_access_token():
-    """Gets the OAuth token required for all Kopo Kopo API calls."""
-
-    url = "https://sandbox.kopokopo.com/oauth/token"  # Use live URL for production
-    data = {
-        "client_id": settings.KOPOKOPO_CLIENT_ID,
-        "client_secret": settings.KOPOKOPO_CLIENT_SECRET,
-        "grant_type": "client_credentials",
-    }
-    response = requests.post(url, data=data, timeout=15)
-    return response.json().get("access_token")
+def get_access_token():
+    url = settings.MPESA_BASE_URL
+    response = requests.get(
+        url, auth=(settings.MPESA_CONSUMER_KEY, settings.MPESA_CONSUMER_SECRET)
+    )
+    return response.json()["access_token"]
 
 
 def trigger_stk_push(order, order_type):
-    token = get_k2_access_token()
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
+    token = get_access_token()
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    data = settings.MPESA_SHORTCODE + settings.MPESA_PASSKEY + timestamp
+    password = base64.b64encode(data.encode()).decode("utf-8")
+    url = settings.MPESA_BASE_URL
+    headers = {"Authorization": f"Bearer {token}"}
     payload = {
-        "payment_channel": "M-PESA STK PUSH",
-        "till_number": settings.KOPOKOPO_TILL_NUMBER,
-        "subscriber": {
-            "first_name": order.customer.name or "Customer",
-            "last_name": "User",
-            "phone_number": order.customer.phone,
-            "email": order.customer.email,
-        },
-        "amount": {"currency": "KES", "value": str(order.final_cost)},
-        "metadata": {"order_id": order.id, "order_type": order_type},
-        "_links": {"callback_url": settings.KOPOKOPO_CALLBACK_URL},
+        "BusinessShortCode": settings.MPESA_SHORTCODE,
+        "Password": password,
+        "Timestamp": timestamp,
+        "Amount": int(order.final_cost),
+        "PartyA": order.customer.phone,
+        "PartyB": settings.MPESA_SHORTCODE,
+        "PhoneNumber": order.customer.phone,
+        "CallBackUrl": settings.MPESA_CALLBACK_URL,
+        "AccountReference": f"{order.id} - {order_type}",
+        "TransactionDesc": "Order Payment",
+        "TransactionType": "CustomerPayBillOnline",
     }
-    response = requests.post(
-        "https://sandbox.kopokopo.com/api/v1/incoming_payments",
-        json=payload,
-        headers=headers,
-        timeout=15,
-    )
-    return response
+    response = requests.post(url, json=payload, headers=headers)
+    return response.json()
 
 
 @ratelimit(key="ip", rate="50/h", block=True)
@@ -126,87 +115,83 @@ def initiate_payment(request, pk, order_type):
 
     response = trigger_stk_push(order, order_type)
 
-    if response.status_code == 201:
-        # Extract the Request ID from the 'location' header
-        resource_url = response.headers.get("location")
-        request_id = resource_url.split("/")[-1]
+    if response.status_code == 0:
+        checkout_request_id = response.get("CheckoutRequestID")
+        merchant_request_id = response.get("MerchantRequestID")
         Payment.objects.create(
             customer=order.customer,
             food_order=order if order_type == "food" else None,
             order=order if order_type != "food" else None,
             amount=order.final_cost,
-            kopokopo_request_id=request_id,
+            checkout_request_id=checkout_request_id,
+            merchant_request_id=merchant_request_id,
         )
         return JsonResponse({"message": "STK Push Sent. Please enter your PIN."})
     return JsonResponse({"error": "Failed to trigger M-Pesa prompt"}, status=400)
 
 
 @csrf_exempt
-@require_POST
-def kopokopo_webhook(request):
-    if request.method != "POST":
-        return HttpResponse(status=400)
+def mpesa_callback(request):
+    try:
+        data = json.loads(request.body)
 
-    signature = request.headers.get("X-KopoKopo-Signature")
-    computed_signature = hmac.new(
-        key=settings.KOPOKOPO_WEBHOOK_SECRET.encode(),
-        msg=request.body,
-        digestmod=hashlib.sha256,
-    ).hexdigest()
+    except json.JSONDecodeError:
+        return JsonResponse({"ResultCode": 1, "ResultDesc": "Bad JSON"}, status=400)
 
-    if not hmac.compare_digest(signature, computed_signature):
-        return HttpResponse(status=401)
-    payload = json.loads(request.body)
-    data = payload.get("data", {})
-    attributes = data.get("attributes", {})
-    request_id = data.get("id")
-    payment = Payment.objects.filter(kopokopo_request_id=request_id).first()
-    if (
-        payment
-        and payment.status != "success"
-        and attributes.get("status") == "Success"
-    ):
-        payment.status = "success"
-        payment.mpesa_reference = attributes.get("transaction_reference")
-        payment.paid_at = timezone.now()
-        payment.save()
-        messages.success(request, "Order placed successfully!")
+    callback = data["Body"]["stkCallback"]
+    result_code = callback["ResultCode"]
+    checkout_request_id = callback["CheckoutRequestID"]
+    payment = payment.objects.filter(checkout_request_id=checkout_request_id).first()
+    if payment and payment.status != "success":
+        if result_code == 0:
+            items = callback["CallbackMetadata"]["Item"]
+            metadata = {}
+            for item in items:
+                name = item["Name"]
+                value = item.get("Value")
+                metadata[name] = value
+            payment.mpesa_receipt = metadata.get("MpesaReceiptNumber")
+            payment.status == "success"
+            payment.paid_at = timezone.now()
+            payment.save()
 
-        order = payment.food_order or payment.order
-        order.status = "paid"
-        order.save()
-        vendor = order.vendor
+            order = payment.food_order or payment.order
+            order.status = "paid"
+            order.save()
+            messages.success(request, "Order placed successfully!")
+            vendor = order.vendor
 
-        Transaction.objects.create(
-            vendor=vendor,
-            payment=payment,
-            amount=payment.amount,
-            type="payment",
-            description="Customer Paid Total",
-        )
-        Transaction.objects.create(
-            vendor=vendor,
-            payment=payment,
-            amount=order.commission,
-            type="commission",
-            description="Platform Commission",
-        )
+            Transaction.objects.create(
+                vendor=vendor,
+                payment=payment,
+                amount=payment.amount,
+                type="payment",
+                description="Customer Paid Total",
+            )
+            Transaction.objects.create(
+                vendor=vendor,
+                payment=payment,
+                amount=order.commission,
+                type="commission",
+                description="Platform Commission",
+            )
 
-        vendor_amount = 0
-        if isinstance(order, FoodOrder):
-            vendor_amount = order.total_amount
+            vendor_amount = 0
+            if isinstance(order, FoodOrder):
+                vendor_amount = order.total_amount
 
-        elif isinstance(order, TaskOrder):
-            vendor_amount = order.delivery_fee
+            elif isinstance(order, TaskOrder):
+                vendor_amount = order.delivery_fee
 
-        Transaction.objects.create(
-            vendor=vendor,
-            payment=payment,
-            amount=vendor_amount,
-            type="vendor_earning",
-            description="Vendor Earning",
-        )
-    return HttpResponse(status=200)
+            Transaction.objects.create(
+                vendor=vendor,
+                payment=payment,
+                amount=vendor_amount,
+                type="vendor_earning",
+                description="Vendor Earning",
+            )
+
+    return redirect("payment_status", pk=order.id)
 
 
 @login_required(login_url=login)
@@ -960,6 +945,27 @@ def create_restaurant(request):
     )
 
 
+def get_restaurant(request, pk):
+    restaurant = get_object_or_404(Restaurant, id=pk, vendor=request.user.vendor)
+    return render(request, "partials/restaurant_card.html", {"restaurant": restaurant})
+
+
+def edit_restaurant(request, pk):
+    restaurant = get_object_or_404(Restaurant, id=pk, vendor=request.user.vendor)
+    if request.method == "POST":
+        form = RestaurantForm(
+            request.POST or None, request.FILES or None, instance=restaurant
+        )
+        form.save()
+        return render(
+            request, "partials/restaurant_card.html", {"restaurant": restaurant}
+        )
+    else:
+        form = RestaurantForm(instance=restaurant)
+    context = {"restaurant": restaurant, "form": form}
+    return render(request, "partials/edit_restaurant.html", context)
+
+
 @require_POST
 def remove_restaurant(request, pk):
     vendor = request.user.vendor
@@ -1063,11 +1069,39 @@ def post_food2(request):
     )
 
 
+def get_menu(request, pk):
+    item = get_object_or_404(RunnerMenuItem, id=pk, vendor=request.user.vendor)
+    return render(request, "partials/menu_card.html", {"item": item})
+
+
+def edit_menu(request, pk):
+    item = get_object_or_404(RunnerMenuItem, id=pk, vendor=request.user.vendor)
+    if request.method == "POST":
+        form = RunnerMenuItemForm(
+            request.POST or None, request.FILES or None, instance=item
+        )
+        form.save()
+        return render(request, "partials/menu_card.html", {"item": item})
+    else:
+        form = RunnerMenuItemForm(instance=item)
+    context = {"item": item, "form": form}
+    return render(request, "partials/edit_menu.html", context)
+
+
 # RESTAURANT MENU PAGE
 def restaurant_menu(request, pk):
     restaurant = Restaurant.objects.get(id=pk)
     items = RunnerMenuItem.objects.filter(restaurant=restaurant, is_available=True)
-    context = {"restaurant": restaurant, "items": items}
+    foods = items.filter(category="food")
+    addons = items.filter(category="add-on")
+    drinks = items.filter(category="drink")
+    context = {
+        "restaurant": restaurant,
+        "items": items,
+        "foods": foods,
+        "addons": addons,
+        "drinks": drinks,
+    }
     if request.headers.get("HX-Request"):
         return render(request, "base/menu.html", context)
 

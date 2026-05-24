@@ -166,9 +166,12 @@ class Restaurant(models.Model):
 
 
 class RunnerMenuItem(models.Model):
+    CATEGORIES = [("food", "Food"), ("add-on", "Add on"), ("drink", "Drink")]
     vendor = models.ForeignKey(Vendor, on_delete=models.CASCADE)
     restaurant = models.ForeignKey(Restaurant, on_delete=models.CASCADE)
     name = models.CharField(max_length=255)
+    description = models.CharField(max_length=255, blank=True, null=True)
+    category = models.CharField(max_length=255, choices=CATEGORIES, default="food")
     price = models.DecimalField(max_digits=8, decimal_places=2)
     image = models.ImageField(upload_to="menu_items/")
     is_available = models.BooleanField(default=True)
@@ -313,12 +316,13 @@ class Payment(models.Model):
     food_order = models.ForeignKey(
         FoodOrder, null=True, blank=True, on_delete=models.CASCADE
     )
-    kopokopo_request_id = models.CharField(
-        max_length=150, unique=True, blank=True, null=True
+    checkout_request_id = models.CharField(
+        max_length=255, unique=True, blank=True, null=True
     )
-    mpesa_reference = models.CharField(
-        max_length=150, unique=True, blank=True, null=True
+    merchant_request_id = models.CharField(
+        max_length=255, unique=True, blank=True, null=True
     )
+    mpesa_receipt = models.CharField(max_length=150, unique=True, blank=True, null=True)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     paid_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS, default="pending")
