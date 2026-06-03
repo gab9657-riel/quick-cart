@@ -92,7 +92,7 @@ urlpatterns = [
         views.initiate_payment,
         name="initiate_payment",
     ),
-    path("api/mpesa/callback/", views.mpesa_callback, name="mpesa_callback"),
+    path("api/mpesa/callback/", views.payhero_callback, name="mpesa_callback"),
     path("payment_status/<int:pk>/", views.payment_status, name="payment_status"),
     path("refund_food/<int:pk>/", views.mark_refund_food, name="refund_food"),
     path("refund_runner/<int:pk>/", views.mark_refund_runner, name="refund_runner"),

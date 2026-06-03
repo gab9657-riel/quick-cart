@@ -1,6 +1,7 @@
 from .models import *
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
+from .utils.image_utils import secure_validate_and_optimize_image
 
 
 class VendorAdminForm(forms.ModelForm):
@@ -85,6 +86,12 @@ class ParcelOrderForm(BaseOrderForm):
         required=True,
     )
 
+    def clean_proof_image(self):
+        proof_image = self.cleaned_data.get("proof_image")
+        if proof_image:
+            proof_image = secure_validate_and_optimize_image(proof_image)
+        return proof_image
+
 
 class ShoppingOrderForm(BaseOrderForm):
     source = forms.ModelChoiceField(
@@ -104,6 +111,14 @@ class ShoppingOrderForm(BaseOrderForm):
         decimal_places=2,
         required=True,
     )
+
+    def clean_shopping_list_image(self):
+        shopping_list_image = self.cleaned_data.get("shopping_list_image")
+        if shopping_list_image:
+            shopping_list_image = secure_validate_and_optimize_image(
+                shopping_list_image
+            )
+        return shopping_list_image
 
 
 class LocalOrderForm(BaseOrderForm):
@@ -130,6 +145,12 @@ class RestaurantForm(forms.ModelForm):
     class Meta:
         model = Restaurant
         fields = ["name", "logo"]
+
+    def clean_logo(self):
+        logo = self.cleaned_data.get("logo")
+        if logo:
+            logo = secure_validate_and_optimize_image(logo)
+        return logo
 
 
 class ServiceSourceForm(forms.ModelForm):
@@ -168,11 +189,23 @@ class FoodItemForm(forms.ModelForm):
         model = FoodItem
         fields = ["name", "image", "base_price", "is_active"]
 
+    def clean_image(self):
+        image = self.cleaned_data.get("image")
+        if image:
+            image = secure_validate_and_optimize_image(image)
+        return image
+
 
 class RestaurantForm(forms.ModelForm):
     class Meta:
         model = Restaurant
         fields = ["name", "logo", "delivery_fee"]
+
+    def clean_logo(self):
+        logo = self.cleaned_data.get("logo")
+        if logo:
+            logo = secure_validate_and_optimize_image(logo)
+        return logo
 
 
 class RunnerMenuItemForm(forms.ModelForm):
@@ -193,6 +226,12 @@ class RunnerMenuItemForm(forms.ModelForm):
             "price",
             "is_available",
         ]
+
+    def clean_image(self):
+        image = self.cleaned_data.get("image")
+        if image:
+            image = secure_validate_and_optimize_image(image)
+        return image
 
 
 class ServiceSourceForm(forms.ModelForm):

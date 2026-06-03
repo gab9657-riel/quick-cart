@@ -316,10 +316,7 @@ class Payment(models.Model):
     food_order = models.ForeignKey(
         FoodOrder, null=True, blank=True, on_delete=models.CASCADE
     )
-    checkout_request_id = models.CharField(
-        max_length=255, unique=True, blank=True, null=True
-    )
-    merchant_request_id = models.CharField(
+    payhero_reference = models.CharField(
         max_length=255, unique=True, blank=True, null=True
     )
     mpesa_receipt = models.CharField(max_length=150, unique=True, blank=True, null=True)
@@ -337,7 +334,6 @@ class Transaction(models.Model):
         ("payment", "Customer Payment"),
         ("commission", "Platform Commission"),
         ("vendor_earning", "Vendor Earning"),
-        ("paystack_fee", "Paystack Fee"),
     ]
     vendor = models.ForeignKey(
         Vendor, on_delete=models.CASCADE, related_name="transactions"

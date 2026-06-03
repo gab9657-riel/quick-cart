@@ -1586,6 +1586,7 @@ body { background-color: var(--black); color: var(--text); font-family: sans-ser
     justify-content: center;
     padding: 50px;
 }
+
 .tc-main{
     border-radius: 25px;
     padding: 50px;
@@ -1620,5 +1621,18 @@ body { background-color: var(--black); color: var(--text); font-family: sans-ser
     border-radius: 30px;
     border-left: 2px solid var(--mpesa-green);
     font-size: 1.1rem;
+}
+
+@media(max-width: 500px){
+    .flex-center{
+        padding: 15px;
+    }
+    .tc-main{
+        padding: 20px;
+    }
+    .info-para{
+        width: 90%;
+        padding: 10px;
+    }
 }
 

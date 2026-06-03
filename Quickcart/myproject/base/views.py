@@ -22,6 +22,7 @@ import base64
 import requests
 from django.http import JsonResponse
 import datetime
+from datetime import timedelta
 from django.conf import settings
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -64,35 +65,29 @@ def about(request):
     )
 
 
-def get_access_token():
-    url = settings.MPESA_BASE_URL
-    response = requests.get(
-        url, auth=(settings.MPESA_CONSUMER_KEY, settings.MPESA_CONSUMER_SECRET)
-    )
-    return response.json()["access_token"]
+def get_auth_header():
+    return {
+        "Authorization": settings.PAYHERO_AUTH_TOKEN,
+        "Content-Type": "application/json",
+    }
 
 
 def trigger_stk_push(order, order_type):
-    token = get_access_token()
-    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    data = settings.MPESA_SHORTCODE + settings.MPESA_PASSKEY + timestamp
-    password = base64.b64encode(data.encode()).decode("utf-8")
-    url = settings.MPESA_BASE_URL
-    headers = {"Authorization": f"Bearer {token}"}
     payload = {
-        "BusinessShortCode": settings.MPESA_SHORTCODE,
-        "Password": password,
-        "Timestamp": timestamp,
-        "Amount": int(order.final_cost),
-        "PartyA": order.customer.phone,
-        "PartyB": settings.MPESA_SHORTCODE,
-        "PhoneNumber": order.customer.phone,
-        "CallBackUrl": settings.MPESA_CALLBACK_URL,
-        "AccountReference": f"{order.id} - {order_type}",
-        "TransactionDesc": "Order Payment",
-        "TransactionType": "CustomerPayBillOnline",
+        "amount": int(order.final_cost),
+        "phone_number": order.customer.phone,
+        "channel_id": settings.PAYHERO_CHANNEL_ID,
+        "provider": "m-pesa",
+        "external_reference": f"{order.id}-{order_type}",
+        "customer_name": order.customer.name,
+        "callback_url": settings.PAYHERO_CALLBACK_URL,
     }
-    response = requests.post(url, json=payload, headers=headers)
+    response = requests.post(
+        settings.PAYHERO_URL,
+        json=payload,
+        headers=get_auth_header(),
+        timeout=15,
+    )
     return response.json()
 
 
@@ -105,93 +100,101 @@ def initiate_payment(request, pk, order_type):
 
     recent_payment = Payment.objects.filter(
         customer=order.customer,
-        created_at__gte=timezone.now() - datetime.timedelta(minutes=3),
+        created_at__gte=timezone.now() - timedelta(minutes=3),
+        status="pending",
     ).exists()
 
     if recent_payment:
         return JsonResponse(
-            {"error": "please wait before requesting another payment"}, status=429
+            {"error": "Please wait before requesting another payment."}, status=429
         )
-
     response = trigger_stk_push(order, order_type)
 
-    if response.status_code == 0:
-        checkout_request_id = response.get("CheckoutRequestID")
-        merchant_request_id = response.get("MerchantRequestID")
+    if response.get("success"):
         Payment.objects.create(
             customer=order.customer,
             food_order=order if order_type == "food" else None,
             order=order if order_type != "food" else None,
             amount=order.final_cost,
-            checkout_request_id=checkout_request_id,
-            merchant_request_id=merchant_request_id,
+            payhero_reference=response.get("reference"),
         )
-        return JsonResponse({"message": "STK Push Sent. Please enter your PIN."})
-    return JsonResponse({"error": "Failed to trigger M-Pesa prompt"}, status=400)
+        return JsonResponse(
+            {
+                "message": "STK Push sent. Please enter your M-Pesa PIN",
+                "redirect": reverse(
+                    "payment_status", kwargs={"pk": pk, "order_type": order_type}
+                ),
+            }
+        )
+
+    return JsonResponse({"error": "Failed to trigger M-Pesa prompt."}, status=400)
 
 
 @csrf_exempt
-def mpesa_callback(request):
+def payhero_callback(request):
     try:
         data = json.loads(request.body)
-
     except json.JSONDecodeError:
-        return JsonResponse({"ResultCode": 1, "ResultDesc": "Bad JSON"}, status=400)
+        return JsonResponse({"status": "error", "message": "Bad JSON"}, status=400)
 
-    callback = data["Body"]["stkCallback"]
-    result_code = callback["ResultCode"]
-    checkout_request_id = callback["CheckoutRequestID"]
-    payment = payment.objects.filter(checkout_request_id=checkout_request_id).first()
-    if payment and payment.status != "success":
-        if result_code == 0:
-            items = callback["CallbackMetadata"]["Item"]
-            metadata = {}
-            for item in items:
-                name = item["Name"]
-                value = item.get("Value")
-                metadata[name] = value
-            payment.mpesa_receipt = metadata.get("MpesaReceiptNumber")
-            payment.status == "success"
-            payment.paid_at = timezone.now()
-            payment.save()
+    status = data.get("status")
+    payhero_reference = data.get("reference")
+    mpesa_receipt = data.get("receipt_number")
 
-            order = payment.food_order or payment.order
-            order.status = "paid"
-            order.save()
-            messages.success(request, "Order placed successfully!")
-            vendor = order.vendor
+    payment = Payment.objects.filter(payhero_reference=payhero_reference).first()
+    if not payment:
+        return JsonResponse(
+            {"status": "error", "message": "Payment not found"}, status=404
+        )
 
-            Transaction.objects.create(
-                vendor=vendor,
-                payment=payment,
-                amount=payment.amount,
-                type="payment",
-                description="Customer Paid Total",
-            )
-            Transaction.objects.create(
-                vendor=vendor,
-                payment=payment,
-                amount=order.commission,
-                type="commission",
-                description="Platform Commission",
-            )
+    if payment.status == "success":
+        return JsonResponse({"status": "ok"})
 
-            vendor_amount = 0
-            if isinstance(order, FoodOrder):
-                vendor_amount = order.total_amount
+    if status == "SUCCESS":
+        payment.mpesa_receipt = mpesa_receipt
+        payment.status = "success"
+        payment.paid_at = timezone.now()
+        payment.save()
 
-            elif isinstance(order, TaskOrder):
-                vendor_amount = order.delivery_fee
+        order = payment.food_order or payment.order
+        order.status = "paid"
+        order.save()
 
-            Transaction.objects.create(
-                vendor=vendor,
-                payment=payment,
-                amount=vendor_amount,
-                type="vendor_earning",
-                description="Vendor Earning",
-            )
+        vendor = order.vendor
 
-    return redirect("payment_status", pk=order.id)
+        # Full payment record
+        Transaction.objects.create(
+            vendor=vendor,
+            payment=payment,
+            amount=payment.amount,
+            type="payment",
+            description="Customer Paid Total",
+        )
+        # Commission owed to platform (for manual settlement later)
+        Transaction.objects.create(
+            vendor=vendor,
+            payment=payment,
+            amount=order.commission,
+            type="commission",
+            description="Platform Commission",
+        )
+
+        vendor_amount = (
+            order.total_amount if isinstance(order, FoodOrder) else order.delivery_fee
+        )
+        Transaction.objects.create(
+            vendor=vendor,
+            payment=payment,
+            amount=vendor_amount,
+            type="vendor_earning",
+            description="Vendor Earning",
+        )
+
+    elif status == "FAILED":
+        payment.status = "failed"
+        payment.save()
+
+    return JsonResponse({"status": "ok"})
 
 
 @login_required(login_url=login)
@@ -247,9 +250,12 @@ def payment_page(request, pk):
     )
 
 
-def payment_status(request, pk):
-    order = get_object_or_404(TaskOrder, id=pk)
-    context = {"order": order}
+def payment_status(request, pk, order_type):
+    if order_type == "food":
+        order = get_object_or_404(FoodOrder, id=pk)
+    else:
+        order = get_object_or_404(TaskOrder, id=pk)
+    context = {"order": order, "order_type": order_type}
     if request.headers.get("HX-Request"):
         return render(request, "base/payment_status.html", context)
 
@@ -263,26 +269,30 @@ def payment_status(request, pk):
 ######################## BOTH VENDORS ##################################
 # HOME PAGE
 def home(request):
-    vendor = Vendor.objects.all()
-    food = vendor.filter(vendor_type="food").first()
-    runner = vendor.filter(vendor_type="runner").first()
-    vendorx = vendor.first()
-    availability = RunnerAvailability.objects.filter(vendor=runner).first()
+    cache_key = "home_data"
+    data = cache.get(cache_key)
 
-    context = {
-        "food": food,
-        "runner": runner,
-        "vendor": vendorx,
-        "availability": availability,
-    }
+    if not data:
+        vendor = Vendor.objects.all()
+        food = vendor.filter(vendor_type="food").first()
+        runner = vendor.filter(vendor_type="runner").first()
+        vendorx = vendor.first()
+        availability = RunnerAvailability.objects.filter(vendor=runner).first()
+        data = {
+            "food": food,
+            "runner": runner,
+            "vendor": vendorx,
+            "availability": availability,
+        }
+        cache.set(cache_key, data, 60)
 
     if request.headers.get("HX-Request"):
-        return render(request, "base/index.html", context)
+        return render(request, "base/index.html", data)
 
     return render(
         request,
         "base/main.html",
-        {"content_template": "base/index.html", **context},
+        {"content_template": "base/index.html", **data},
     )
 
 
@@ -576,19 +586,27 @@ def generate_daily_menu(vendor):
 
 # MENU DISPLAY
 def vendor1_menu(request, pk):
-    vendor = get_object_or_404(Vendor, vendor_type="food", id=pk)
-    menu = generate_daily_menu(vendor)
-    items = []
-    if menu and menu.is_active:
-        items = menu.items.filter(is_available=True).select_related("food_item")
-    context = {"vendor": vendor, "menu": menu, "items": items}
+    cache_key = f"vendor1_menu_{pk}"
+    data = cache.get(cache_key)
+
+    if not data:
+        vendor = get_object_or_404(Vendor, vendor_type="food", id=pk)
+        menu = generate_daily_menu(vendor)
+        items = []
+        if menu and menu.is_active:
+            items = list(
+                menu.items.filter(is_available=True).select_related("food_item")
+            )
+            data = {"vendor": vendor, "menu": menu, "items": items}
+            cache.set(cache_key, data, 60)
+
     if request.headers.get("HX-Request"):
-        return render(request, "base/vendor1.html", context)
+        return render(request, "base/vendor1.html", data)
 
     return render(
         request,
         "base/main.html",
-        {"content_template": "base/vendor1.html", **context},
+        {"content_template": "base/vendor1.html", **data},
     )
 
 
@@ -1088,13 +1106,32 @@ def edit_menu(request, pk):
     return render(request, "partials/edit_menu.html", context)
 
 
+from django.core.cache import cache
+
+
 # RESTAURANT MENU PAGE
 def restaurant_menu(request, pk):
-    restaurant = Restaurant.objects.get(id=pk)
-    items = RunnerMenuItem.objects.filter(restaurant=restaurant, is_available=True)
-    foods = items.filter(category="food")
-    addons = items.filter(category="add-on")
-    drinks = items.filter(category="drink")
+    cache_key = f"restaurant_menu_{pk}"
+    data = cache.get(cache_key)
+
+    if not data:
+        restaurant = Restaurant.objects.get(id=pk)
+        items = RunnerMenuItem.objects.filter(restaurant=restaurant, is_available=True)
+        data = {
+            "restaurant": restaurant,
+            "items": items,
+            "foods": list(items.filter(category="food")),
+            "addons": list(items.filter(category="add-on")),
+            "drinks": list(items.filter(category="drink")),
+        }
+        cache.set(cache_key, data, 120)
+    else:
+        restaurant = data["restaurant"]
+        items = data["items"]
+        foods = data["foods"]
+        addons = data["addons"]
+        drinks = data["drinks"]
+
     context = {
         "restaurant": restaurant,
         "items": items,
@@ -1114,7 +1151,16 @@ def restaurant_menu(request, pk):
 
 # DISPLAY RESTAURANTS
 def restaurant_display(request):
-    restaurants = Restaurant.objects.all()
+    cache_key = "restaurant_display"
+    data = cache.get(cache_key)
+
+    if not data:
+        restaurants = list(Restaurant.objects.all())
+        data = {"restaurants": restaurants}
+        cache.set(cache_key, data, 300)
+    else:
+        restaurants = data["restaurants"]
+
     context = {"restaurants": restaurants}
     if request.headers.get("HX-Request"):
         return render(request, "base/restaurant.html", context)
