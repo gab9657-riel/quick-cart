@@ -94,7 +94,7 @@ urlpatterns = [
     ),
     path("api/mpesa/callback/", views.payhero_callback, name="mpesa_callback"),
     path(
-        "payment_status/<int:pk>/<str:order_type>",
+        "payment_status/<int:pk>/<str:order_type>/",
         views.payment_status,
         name="payment_status",
     ),
