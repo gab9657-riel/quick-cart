@@ -25,6 +25,7 @@ import datetime
 from datetime import timedelta
 from django.conf import settings
 from decimal import Decimal, ROUND_HALF_UP
+from django.core.cache import cache
 
 
 def ratelimited(request, exception):
@@ -76,9 +77,9 @@ def trigger_stk_push(order, order_type):
     payload = {
         "amount": int(order.final_cost),
         "phone_number": order.customer.phone,
-        "channel_id": settings.PAYHERO_CHANNEL_ID,
+        "channel_id": int(settings.PAYHERO_CHANNEL_ID),
         "provider": "m-pesa",
-        "external_reference": f"{order.id}-{order_type}",
+        "external_reference": f"{order.customer.name}-{order.id}-{order_type}",
         "customer_name": order.customer.name,
         "callback_url": settings.PAYHERO_CALLBACK_URL,
     }
@@ -116,7 +117,7 @@ def initiate_payment(request, pk, order_type):
             food_order=order if order_type == "food" else None,
             order=order if order_type != "food" else None,
             amount=order.final_cost,
-            payhero_reference=response.get("reference"),
+            payhero_reference=f"{order.customer.name}-{order.id}-{order_type}",
         )
         return JsonResponse(
             {
@@ -137,11 +138,18 @@ def payhero_callback(request):
     except json.JSONDecodeError:
         return JsonResponse({"status": "error", "message": "Bad JSON"}, status=400)
 
-    status = data.get("status")
-    payhero_reference = data.get("reference")
-    mpesa_receipt = data.get("receipt_number")
+    response_data = data.get("response", {})
+    top_level_status = data.get("status")
 
-    payment = Payment.objects.filter(payhero_reference=payhero_reference).first()
+    mpesa_receipt = response_data.get("MPESA_Reference")
+    user_reference = response_data.get("User_Reference", "")
+
+    if not user_reference:
+        return JsonResponse(
+            {"status": "error", "message": "Missing User_Reference"}, status=400
+        )
+
+    payment = Payment.objects.filter(payhero_reference=user_reference).first()
     if not payment:
         return JsonResponse(
             {"status": "error", "message": "Payment not found"}, status=404
@@ -150,7 +158,7 @@ def payhero_callback(request):
     if payment.status == "success":
         return JsonResponse({"status": "ok"})
 
-    if status == "SUCCESS":
+    if top_level_status is True:
         payment.mpesa_receipt = mpesa_receipt
         payment.status = "success"
         payment.paid_at = timezone.now()
@@ -190,7 +198,7 @@ def payhero_callback(request):
             description="Vendor Earning",
         )
 
-    elif status == "FAILED":
+    else:
         payment.status = "failed"
         payment.save()
 
@@ -363,9 +371,11 @@ def normalize_phone(phone):
     phone = phone.strip().replace(" ", "")
     if phone.startswith("+"):
         phone = phone[1:]
-    if phone.startswith("07"):
+    if phone.startswith("07") or phone.startwith("01"):
         return "254" + phone[1:]
     if phone.startswith("7") and len(phone) == 9:
+        return "254" + phone
+    if phone.startswith("1") and len(phone) == 9:
         return "254" + phone
     if phone.startswith("254"):
         return phone
@@ -467,6 +477,7 @@ def toggle_food_availability(request, pk):
 
 
 @require_POST
+@login_required(login_url="login/")
 def remove_food(request, pk):
     if not hasattr(request.user, "vendor"):
         return HttpResponseForbidden()
@@ -697,6 +708,7 @@ def food_orders(request, pk):
 ############################ OBITES = VENDOR 2 = RUNNER ######################
 
 
+@login_required(login_url="login/")
 def vendor_dashboard2(request, pk):
     runner = get_object_or_404(Vendor, id=pk, user=request.user)
     today = timezone.now().date()
@@ -755,6 +767,7 @@ def dashboard_stats(request, pk):
 
 
 # AVAILABILITY VIEW
+@login_required(login_url="login/")
 def post_page(request, pk):
     if not hasattr(request.user, "vendor"):
         return HttpResponseForbidden()
@@ -784,6 +797,7 @@ def post_page(request, pk):
 
 
 @require_POST
+@login_required(login_url="login/")
 def toggle_runner_status(request, pk):
     if not hasattr(request.user, "vendor"):
         return HttpResponseForbidden()
@@ -913,6 +927,7 @@ def batch_orders(request, pk):
 
 
 @require_POST
+@login_required(login_url="login/")
 def clear_batch(request, pk):
     batch = get_object_or_404(Batch, id=pk, runner=request.user.vendor)
     batch.orders.update(batch=None)
@@ -968,6 +983,7 @@ def get_restaurant(request, pk):
     return render(request, "partials/restaurant_card.html", {"restaurant": restaurant})
 
 
+@login_required(login_url="login/")
 def edit_restaurant(request, pk):
     restaurant = get_object_or_404(Restaurant, id=pk, vendor=request.user.vendor)
     if request.method == "POST":
@@ -985,6 +1001,7 @@ def edit_restaurant(request, pk):
 
 
 @require_POST
+@login_required(login_url="login/")
 def remove_restaurant(request, pk):
     vendor = request.user.vendor
     restaurant = get_object_or_404(Restaurant, id=pk, vendor=vendor)
@@ -993,6 +1010,7 @@ def remove_restaurant(request, pk):
 
 
 @require_POST
+@login_required(login_url="login/")
 def remove_menu_item(request, pk):
     vendor = request.user.vendor
     menu_item = get_object_or_404(RunnerMenuItem, id=pk, vendor=vendor)
@@ -1001,6 +1019,7 @@ def remove_menu_item(request, pk):
 
 
 @require_POST
+@login_required(login_url="login/")
 def remove_source(request, pk):
     vendor = request.user.vendor
     source = get_object_or_404(ServiceSource, id=pk, vendor=vendor)
@@ -1009,6 +1028,7 @@ def remove_source(request, pk):
 
 
 @require_POST
+@login_required(login_url="login/")
 def remove_batch(request, pk):
     vendor = request.user.vendor
     batch = get_object_or_404(Batch, id=pk, runner=vendor)
@@ -1048,6 +1068,7 @@ def create_batches(request):
     )
 
 
+@login_required(login_url="login/")
 @require_POST
 def toggle_batch(request, pk):
     batch = get_object_or_404(Batch, id=pk, runner=request.user.vendor)
@@ -1092,6 +1113,7 @@ def get_menu(request, pk):
     return render(request, "partials/menu_card.html", {"item": item})
 
 
+@login_required(login_url="login/")
 def edit_menu(request, pk):
     item = get_object_or_404(RunnerMenuItem, id=pk, vendor=request.user.vendor)
     if request.method == "POST":
@@ -1106,39 +1128,23 @@ def edit_menu(request, pk):
     return render(request, "partials/edit_menu.html", context)
 
 
-from django.core.cache import cache
-
-
 # RESTAURANT MENU PAGE
 def restaurant_menu(request, pk):
+    restaurant = Restaurant.objects.get(id=pk)
     cache_key = f"restaurant_menu_{pk}"
     data = cache.get(cache_key)
 
     if not data:
-        restaurant = Restaurant.objects.get(id=pk)
         items = RunnerMenuItem.objects.filter(restaurant=restaurant, is_available=True)
         data = {
-            "restaurant": restaurant,
-            "items": items,
             "foods": list(items.filter(category="food")),
             "addons": list(items.filter(category="add-on")),
             "drinks": list(items.filter(category="drink")),
         }
         cache.set(cache_key, data, 120)
-    else:
-        restaurant = data["restaurant"]
-        items = data["items"]
-        foods = data["foods"]
-        addons = data["addons"]
-        drinks = data["drinks"]
 
-    context = {
-        "restaurant": restaurant,
-        "items": items,
-        "foods": foods,
-        "addons": addons,
-        "drinks": drinks,
-    }
+    context = {"restaurant": restaurant, **data}
+
     if request.headers.get("HX-Request"):
         return render(request, "base/menu.html", context)
 
