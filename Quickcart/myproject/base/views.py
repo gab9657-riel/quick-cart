@@ -372,7 +372,7 @@ def normalize_phone(phone):
     phone = phone.strip().replace(" ", "")
     if phone.startswith("+"):
         phone = phone[1:]
-    if phone.startswith("07") or phone.startwith("01"):
+    if phone.startswith("07") or phone.startswith("01"):
         return "254" + phone[1:]
     if phone.startswith("7") and len(phone) == 9:
         return "254" + phone
