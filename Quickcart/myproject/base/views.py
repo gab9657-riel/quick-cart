@@ -119,6 +119,14 @@ def initiate_payment(request, pk, order_type):
             amount=order.final_cost,
             payhero_reference=f"{order.customer.name}-{order.id}-{order_type}",
         )
+        if request.headers.get("HX-Request"):
+            redirect_url = reverse(
+                "payment_status", kwargs={"pk": pk, "order_type": order_type}
+            )
+            django_response = HttpResponse(status=204)  # 204 No Content
+            django_response["HX-Redirect"] = redirect_url
+            return django_response
+
         return redirect("payment_status", pk=pk, order_type=order_type)
 
     return JsonResponse({"error": "Failed to trigger M-Pesa prompt."}, status=400)
