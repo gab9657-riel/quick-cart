@@ -119,14 +119,7 @@ def initiate_payment(request, pk, order_type):
             amount=order.final_cost,
             payhero_reference=f"{order.customer.name}-{order.id}-{order_type}",
         )
-        return JsonResponse(
-            {
-                "message": "STK Push sent. Please enter your M-Pesa PIN",
-                "redirect": reverse(
-                    "payment_status", kwargs={"pk": pk, "order_type": order_type}
-                ),
-            }
-        )
+        return redirect("payment_status", pk=pk, order_type=order_type)
 
     return JsonResponse({"error": "Failed to trigger M-Pesa prompt."}, status=400)
 
