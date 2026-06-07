@@ -30,3 +30,12 @@
         <div class="value">{{ pending_orders }}</div>
     </div>
 </div>
+<div style="display: flex; flex-direction: column; gap: 30px;">
+    <div class="stat-card debt-warning">
+        <small>Please clear before it exceeds KES 5000.</small>
+        <div class="value">{{ vendor_debt }}</div>
+    </div>
+    <button class="pay-btn" hx-post="{% url 'initiate_vendor_payment' runner.id %}" hx-trigger="click">
+        Pay with M-Pesa
+    </button>
+</div>

@@ -1,0 +1,202 @@
+{% load static %}
+<div class="payment-status-container" hx-push-url="true" hx-get="{% url 'payment_status' order.id order_type %}"
+    hx-trigger="every 3s" hx-swap="outerHTML">
+    <div class="status-card">
+
+        {% if vendor.vendor_debt %}
+        <div class="status-wrapper success">
+            <div class="icon-circle">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5"
+                    stroke="currentColor" class="icon animate-scale">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                </svg>
+            </div>
+            <h2>Payment Successful!</h2>
+            <p>Thank you for clearing your debt. Your payment has been processed smoothly.</p>
+            <a hx-get="{% url 'home' %}" hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true"
+                class="btn btn-success">Home Page</a>
+        </div>
+
+        {% elif %}
+        <div class="status-wrapper pending">
+            <div class="icon-circle">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5"
+                    stroke="currentColor" class="icon animate-spin">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                </svg>
+            </div>
+            <h2>Processing Payment...</h2>
+            <p>Please check your phone for the M-Pesa STK PIN prompt to complete your order.</p>
+            <div class="loader-bar"></div>
+        </div>
+
+        {% else %}
+        <div class="status-wrapper failed">
+            <div class="icon-circle">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5"
+                    stroke="currentColor" class="icon">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </div>
+            <h2>Payment Failed</h2>
+            <p>Something went wrong, could be wrong pin or insufficient funds. Please try again.</p>
+            <a hx-post="{% url 'initiate_vendor_payment' vendor.id %}" hx-trigger="click" class="btn btn-failed">Retry
+                Payment</a>
+        </div>
+        {% endif %}
+
+    </div>
+</div>
+
+<style>
+    .payment-status-container {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 2rem;
+        font-family: system-ui, -apple-system, sans-serif;
+    }
+
+    .status-card {
+        background: #ffffff;
+        padding: 2.5rem;
+        border-radius: 16px;
+        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        max-width: 420px;
+        width: 100%;
+        text-align: center;
+    }
+
+    .status-wrapper h2 {
+        font-size: 1.5rem;
+        font-weight: 700;
+        margin-top: 1.25rem;
+        margin-bottom: 0.5rem;
+        color: #1f2937;
+    }
+
+    .status-wrapper p {
+        color: #6b7280;
+        font-size: 0.95rem;
+        line-height: 1.5;
+        margin-bottom: 1.5rem;
+    }
+
+    .icon-circle {
+        width: 64px;
+        height: 64px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto;
+    }
+
+    .icon {
+        width: 32px;
+        height: 32px;
+    }
+
+    /* Success Styles */
+    .success .icon-circle {
+        background-color: #d1fae5;
+        color: #059669;
+    }
+
+    .btn-success {
+        background-color: #10b981;
+        color: white;
+    }
+
+    .btn-success:hover {
+        background-color: #059669;
+    }
+
+    /* Pending Styles */
+    .pending .icon-circle {
+        background-color: #fef3c7;
+        color: #d97706;
+    }
+
+    .animate-spin {
+        animation: spin 2s linear infinite;
+    }
+
+    .loader-bar {
+        height: 4px;
+        width: 100%;
+        background-color: #f3f4f6;
+        border-radius: 2px;
+        overflow: hidden;
+        position: relative;
+    }
+
+    .loader-bar::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 40%;
+        background-color: #f59e0b;
+        animation: loading 1.5s infinite ease-in-out;
+    }
+
+    /* Failed Styles */
+    .failed .icon-circle {
+        background-color: #fee2e2;
+        color: #dc2626;
+    }
+
+    .btn-failed {
+        background-color: #ef4444;
+        color: white;
+    }
+
+    .btn-failed:hover {
+        background-color: #dc2626;
+    }
+
+    /* Buttons & Animations */
+    .btn {
+        display: inline-block;
+        padding: 0.75rem 1.5rem;
+        font-weight: 600;
+        border-radius: 8px;
+        text-decoration: none;
+        transition: background 0.2s ease;
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    @keyframes spin {
+        100% {
+            transform: rotate(360deg);
+        }
+    }
+
+    @keyframes loading {
+        0% {
+            left: -40%;
+        }
+
+        100% {
+            left: 100%;
+        }
+    }
+
+    .animate-scale {
+        animation: scaleUp 0.3s ease-out forwards;
+    }
+
+    @keyframes scaleUp {
+        0% {
+            transform: scale(0.6);
+        }
+
+        100% {
+            transform: scale(1);
+        }
+    }
+</style>

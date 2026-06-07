@@ -92,6 +92,11 @@ urlpatterns = [
         views.initiate_payment,
         name="initiate_payment",
     ),
+    path(
+        "initiate_vendor_payment/<int:pk>/",
+        views.initiate_vendor_payment,
+        name="initiate_vendor_payment",
+    ),
     path("api/mpesa/callback/", views.payhero_callback, name="mpesa_callback"),
     path(
         "payment_status/<int:pk>/<str:order_type>/",

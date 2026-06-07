@@ -1,0 +1,11 @@
+{% load humanize %}
+<div style="text-align:center; padding: 3rem 1rem;">
+    <h2>Account Suspended</h2>
+    <p>Your debt of <strong>KES {{ vendor.vendor_debt|intcomma }}</strong> has exceeded your limit of <strong>KES {{
+            vendor.debt_limit|intcomma }}</strong>.</p>
+    <p>You can still receive orders, but access to your dashboard pages is locked until your balance is cleared.</p>
+    <p>Pay through your <strong>{{ vendor.phone|mask_phone }}</strong> number</p>
+    <a hx-post="{% url 'initiate_vendor_payment' vendor.id %}" class="pay-btn">
+        Pay KES {{ vendor.vendor_debt|intcomma }} Now
+    </a>
+</div>

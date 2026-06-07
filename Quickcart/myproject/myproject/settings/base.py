@@ -151,6 +151,8 @@ PAYHERO_CHANNEL_ID = os.getenv(
 )  # from Payment Channels → My Payment Channels
 PAYHERO_CALLBACK_URL = os.getenv("PAYHERO_CALLBACK_URL")
 PAYHERO_URL = os.getenv("PAYHERO_URL")
+FOOD_CHANNEL_ID = os.getenv("FOOD_CHANNEL_ID")
+RUNNER_CHANNEL_ID = os.getenv("RUNNER_CHANNEL_ID")
 
 REDIS_URL = os.getenv("REDIS_URL")
 if os.getenv("DJANGO_ENV") == "production" and REDIS_URL:

@@ -16,9 +16,21 @@ class Vendor(models.Model):
     vendor_type = models.CharField(max_length=20, choices=VENDOR_TYPE)
     till_number = models.CharField(max_length=20, blank=True, null=True)
     is_available = models.BooleanField(default=True)
+    vendor_debt = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    debt_limit = models.DecimalField(max_digits=8, decimal_places=2, default=5000)
+    is_active = models.BooleanField(default=True)
 
     def __str__(self):
         return self.user.username
+
+    def save(self, *args, **kwargs):
+        if self.vendor_debt >= self.debt_limit:
+            self.is_active = False
+
+        elif self.vendor_debt == 0 and not self.is_active:
+            self.is_active = True
+
+        super().save(*args, **kwargs)
 
 
 class Customer(models.Model):
@@ -329,17 +341,35 @@ class Payment(models.Model):
         return f"{self.reference} - {self.status}"
 
 
+class VendorPayment(models.Model):
+    STATUS = [("pending", "Pending"), ("success", "Success"), ("failed", "Failed")]
+
+    vendor = models.ForeignKey(
+        Vendor, on_delete=models.CASCADE, related_name="payments"
+    )
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    payhero_reference = models.CharField(max_length=255, unique=True)
+    mpesa_receipt = models.CharField(max_length=255, blank=True, null=True)
+    status = models.CharField(max_length=20, choices=STATUS, default="pending")
+    created_at = models.DateTimeField(auto_now_add=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+
 class Transaction(models.Model):
     TRANSACTION_TYPE = [
         ("payment", "Customer Payment"),
         ("commission", "Platform Commission"),
         ("vendor_earning", "Vendor Earning"),
+        ("debt_payment", "Debt Cleared"),
     ]
     vendor = models.ForeignKey(
         Vendor, on_delete=models.CASCADE, related_name="transactions"
     )
     payment = models.ForeignKey(
         Payment, on_delete=models.CASCADE, null=True, blank=True
+    )
+    vendor_payment = models.ForeignKey(
+        VendorPayment, on_delete=models.CASCADE, null=True, blank=True
     )
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     type = models.CharField(max_length=20, choices=TRANSACTION_TYPE)

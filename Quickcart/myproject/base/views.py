@@ -73,11 +73,87 @@ def get_auth_header():
     }
 
 
+def vendor_active_required(view_func):
+    def wrapper(request, *args, **kwargs):
+        if not hasattr(request.user, "vendor"):
+            return HttpResponseForbidden()
+
+        if not request.user.vendor.is_active:
+            context = {"vendor": request.user.vendor}
+            return render(
+                request,
+                "base/main.html",
+                {"content_template": "base/suspended.html", **context},
+            )
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
+def trigger_stk_push_vendor(vendor):
+    payload = {
+        "amount": int(vendor.vendor_debt),
+        "phone_number": vendor.phone,
+        "channel_id": int(settings.PAYHERO_CHANNEL_ID),
+        "provider": "m-pesa",
+        "external_reference": f"VENDOR-{vendor.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}",
+        "customer_name": vendor.user.username,
+        "callback_url": settings.PAYHERO_CALLBACK_URL,
+    }
+    response = requests.post(
+        settings.PAYHERO_URL,
+        json=payload,
+        headers=get_auth_header(),
+        timeout=15,
+    )
+    return response.json()
+
+
+@ratelimit(key="ip", rate="50/h", block=True)
+def initiate_vendor_payment(request, pk):
+    vendor = get_object_or_404(Vendor, id=pk)
+
+    if request.user != vendor.user:
+        return JsonResponse({"error": "Unauthorized"}, status=403)
+
+    if vendor.vendor_debt <= 0:
+        return JsonResponse({"error": "No oustanding debt"})
+
+    recent_payment = VendorPayment.objects.filter(
+        vendor=vendor,
+        created_at__gte=timezone.now() - timedelta(minutes=3),
+        status="pending",
+    ).exists()
+
+    if recent_payment:
+        return JsonResponse(
+            {"error": "Please wait before requesting another payment."}, status=429
+        )
+
+    response = trigger_stk_push_vendor(vendor)
+
+    if response.get("success"):
+        VendorPayment.objects.create(
+            vendor=vendor,
+            amount=vendor.vendor_debt,
+            payhero_reference=f"VENDOR-{vendor.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}",
+            status="pending",
+        )
+        return JsonResponse({"status": "ok"})
+
+    return JsonResponse({"error": "Failed to trigger M-Pesa prompt"}, status=400)
+
+
 def trigger_stk_push(order, order_type):
+    if order_type == "food":
+        channel_id = settings.FOOD_CHANNEL_ID
+    else:
+        channel_id = settings.RUNNER_CHANNEL_ID
+
     payload = {
         "amount": int(order.final_cost),
         "phone_number": order.customer.phone,
-        "channel_id": int(settings.PAYHERO_CHANNEL_ID),
+        "channel_id": int(channel_id),
         "provider": "m-pesa",
         "external_reference": f"{order.customer.name}-{order.id}-{order_type}",
         "customer_name": order.customer.name,
@@ -151,13 +227,23 @@ def payhero_callback(request):
         )
 
     payment = Payment.objects.filter(payhero_reference=user_reference).first()
-    if not payment:
-        return JsonResponse(
-            {"status": "error", "message": "Payment not found"}, status=404
-        )
-
-    if payment.status == "success":
+    if payment:
+        handle_customer_payment_callback(payment, top_level_status, mpesa_receipt)
         return JsonResponse({"status": "ok"})
+
+    vendor_payment = VendorPayment.objects.filter(
+        payhero_reference=user_reference
+    ).first()
+    if vendor_payment:
+        handle_vendor_payment_callback(vendor_payment, top_level_status, mpesa_receipt)
+        return JsonResponse({"status": "ok"})
+
+    return JsonResponse({"status": "error", "message": "Payment not found"}, status=404)
+
+
+def handle_customer_payment_callback(payment, top_level_status, mpesa_receipt):
+    if payment.status == "success":
+        return
 
     if top_level_status is True:
         payment.mpesa_receipt = mpesa_receipt
@@ -170,6 +256,8 @@ def payhero_callback(request):
         order.save()
 
         vendor = order.vendor
+        vendor.vendor_debt += order.commission
+        vendor.save()
 
         # Full payment record
         Transaction.objects.create(
@@ -203,7 +291,34 @@ def payhero_callback(request):
         payment.status = "failed"
         payment.save()
 
-    return JsonResponse({"status": "ok"})
+
+def handle_vendor_payment_callback(vendor_payment, top_level_status, mpesa_receipt):
+    if vendor_payment.status == "success":
+        return  # idempotency guard
+
+    if top_level_status is True:
+        vendor = Vendor.objects.select_for_update().get(pk=vendor_payment.vendor_id)
+
+        vendor_payment.mpesa_receipt = mpesa_receipt
+        vendor_payment.status = "success"
+        vendor_payment.paid_at = timezone.now()
+        vendor_payment.save()
+
+        # Clear the debt
+        vendor.vendor_debt = max(0, vendor.vendor_debt - vendor_payment.amount)
+        vendor.save()
+
+        # Audit trail
+        Transaction.objects.create(
+            vendor=vendor,
+            vendor_payment=vendor_payment,  # FK to VendorPayment (see model below)
+            amount=vendor_payment.amount,
+            type="debt_payment",
+            description="Vendor Settled Commission Debt",
+        )
+    else:
+        vendor_payment.status = "failed"
+        vendor_payment.save()
 
 
 @login_required(login_url=login)
@@ -395,12 +510,13 @@ def vendor_dashboard1(request, pk):
     orders = FoodOrder.objects.filter(vendor=food, created_at__date=today)
     total_orders = orders.count()
     total_revenue = orders.aggregate(Sum("total_amount"))["total_amount__sum"] or 0
-    total_commission = orders.aggregate(Sum("commission"))["commission__sum"] or 0
+    vendor_debt = food.vendor_debt
 
     context = {
         "food": food,
         "total_orders": total_orders,
         "total_revenue": total_revenue,
+        "vendor_debt": vendor_debt,
     }
 
     if request.headers.get("HX-Request"):
@@ -692,9 +808,6 @@ def food_orders(request, pk):
     total_amount = (
         orders.aggregate(Sum("order__total_amount"))["order__total_amount__sum"] or 0
     )
-    total_commission = (
-        orders.aggregate(Sum("order__commission"))["order__commission__sum"] or 0
-    )
     context = {"orders": orders, "total_amount": total_amount, "food": vendor}
     if request.headers.get("HX-Request"):
         return render(request, "base/order_table.html", context)
@@ -716,6 +829,7 @@ def vendor_dashboard2(request, pk):
     orders = TaskOrder.objects.filter(
         vendor=runner, status="paid", created_at__date=today
     )
+    vendor_debt = runner.vendor_debt
     total_delivery = orders.aggregate(Sum("delivery_fee"))["delivery_fee__sum"] or 0
     total_orders = orders.count()
     completed_orders = orders.filter(delivered=True).count()
@@ -725,6 +839,7 @@ def vendor_dashboard2(request, pk):
 
     context = {
         "runner": runner,
+        "vendor_debt": vendor_debt,
         "total_revenue": total_revenue,
         "total_food_money": total_food_money,
         "total_delivery": total_delivery,
@@ -749,6 +864,7 @@ def dashboard_stats(request, pk):
     orders = TaskOrder.objects.filter(
         vendor=vendor, status="paid", created_at__date=today
     )
+    vendor_debt = vendor.vendor_debt
     total_delivery = orders.aggregate(Sum("delivery_fee"))["delivery_fee__sum"] or 0
     total_orders = orders.count()
     completed_orders = orders.filter(delivered=True).count()
@@ -756,19 +872,21 @@ def dashboard_stats(request, pk):
     total_food_money = orders.aggregate(Sum("base_amount"))["base_amount__sum"] or 0
     total_revenue = int(total_food_money) + int(total_delivery)
     context = {
+        "vendor_debt": vendor_debt,
         "total_orders": total_orders,
         "total_revenue": total_revenue,
         "total_delivery": total_delivery,
         "total_food_money": total_food_money,
         "completed_orders": completed_orders,
         "pending_orders": pending_orders,
-        "vendor": vendor,
+        "runner": vendor,
     }
     return render(request, "partials/dashboard_stats.html", context)
 
 
 # AVAILABILITY VIEW
 @login_required(login_url="login/")
+@vendor_active_required
 def post_page(request, pk):
     if not hasattr(request.user, "vendor"):
         return HttpResponseForbidden()
@@ -837,6 +955,7 @@ def update_runner_availability(request, pk):
 
 # ORDERS LIST PAGE
 @login_required(login_url="login/")
+@vendor_active_required
 def orders_page(request, pk):
     if not hasattr(request.user, "vendor"):
         return HttpResponseForbidden()
@@ -1475,6 +1594,7 @@ def toggle_delivered(request, pk):
     return HttpResponse(status=204)
 
 
+@vendor_active_required
 def accounting_page(request, pk):
     vendor = get_object_or_404(Vendor, id=pk, user=request.user)
     orders = (
@@ -1496,6 +1616,8 @@ def accounting_page(request, pk):
     )
 
 
+@login_required(login_url="login/")
+@vendor_active_required
 def account_today(request, pk):
     vendor = get_object_or_404(Vendor, id=pk, user=request.user)
     today = timezone.now().date()
