@@ -12,6 +12,7 @@ from django_ratelimit.decorators import ratelimit
 from django.views.decorators.cache import cache_page
 from django.views.decorators.vary import vary_on_headers
 from django.contrib import messages
+from django.db import transaction
 from .models import *
 from .forms import *
 from django.contrib.auth import logout
@@ -308,25 +309,26 @@ def handle_vendor_payment_callback(vendor_payment, top_level_status, mpesa_recei
         return  # idempotency guard
 
     if top_level_status is True:
-        vendor = Vendor.objects.select_for_update().get(pk=vendor_payment.vendor_id)
+        with transaction.atomic():
+            vendor = Vendor.objects.select_for_update().get(pk=vendor_payment.vendor_id)
 
-        vendor_payment.mpesa_receipt = mpesa_receipt
-        vendor_payment.status = "success"
-        vendor_payment.paid_at = timezone.now()
-        vendor_payment.save()
+            vendor_payment.mpesa_receipt = mpesa_receipt
+            vendor_payment.status = "success"
+            vendor_payment.paid_at = timezone.now()
+            vendor_payment.save()
 
-        # Clear the debt
-        vendor.vendor_debt = max(0, vendor.vendor_debt - vendor_payment.amount)
-        vendor.save()
+            # Clear the debt
+            vendor.vendor_debt = max(0, vendor.vendor_debt - vendor_payment.amount)
+            vendor.save()
 
-        # Audit trail
-        Transaction.objects.create(
-            vendor=vendor,
-            vendor_payment=vendor_payment,  # FK to VendorPayment (see model below)
-            amount=vendor_payment.amount,
-            type="debt_payment",
-            description="Vendor Settled Commission Debt",
-        )
+            # Audit trail
+            Transaction.objects.create(
+                vendor=vendor,
+                vendor_payment=vendor_payment,  # FK to VendorPayment (see model below)
+                amount=vendor_payment.amount,
+                type="debt_payment",
+                description="Vendor Settled Commission Debt",
+            )
     else:
         vendor_payment.status = "failed"
         vendor_payment.save()

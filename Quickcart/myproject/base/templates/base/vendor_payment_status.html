@@ -1,6 +1,7 @@
 {% load static %}
-<div class="payment-status-container" hx-push-url="true" hx-get="{% url 'vendor_payment_status' vendor.id %}"
-    hx-trigger="every 3s" hx-swap="outerHTML">
+<div class="payment-status-container" hx-push-url="true"
+    hx-get="{% url 'vendor_payment_status' vendor.id 'payment.payhero_reference' %}" hx-trigger="every 3s"
+    hx-swap="outerHTML">
     <div class="status-card">
 
         {% if payment.status == "success" %}
@@ -17,7 +18,21 @@
                 class="btn btn-success">Home Page</a>
         </div>
 
-        {% elif payment.status == "pending" %}
+        {% elif payments.status == "failed" %}
+        <div class="status-wrapper failed">
+            <div class="icon-circle">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5"
+                    stroke="currentColor" class="icon">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </div>
+            <h2>Payment Failed</h2>
+            <p>Something went wrong, could be wrong pin or insufficient funds. Please try again.</p>
+            <a hx-post="{% url 'initiate_vendor_payment' vendor.id %}" hx-trigger="click" class="btn btn-failed">Retry
+                Payment</a>
+        </div>
+
+        {% else %}
         <div class="status-wrapper pending">
             <div class="icon-circle">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5"
@@ -31,19 +46,6 @@
             <div class="loader-bar"></div>
         </div>
 
-        {% else %}
-        <div class="status-wrapper failed">
-            <div class="icon-circle">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5"
-                    stroke="currentColor" class="icon">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-            </div>
-            <h2>Payment Failed</h2>
-            <p>Something went wrong, could be wrong pin or insufficient funds. Please try again.</p>
-            <a hx-post="{% url 'initiate_vendor_payment' vendor.id %}" hx-trigger="click" class="btn btn-failed">Retry
-                Payment</a>
-        </div>
         {% endif %}
 
     </div>
