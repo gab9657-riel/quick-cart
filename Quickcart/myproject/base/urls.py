@@ -103,6 +103,11 @@ urlpatterns = [
         views.payment_status,
         name="payment_status",
     ),
+    path(
+        "vendor_payment_status/<int:pk>/<str:reference_str>/",
+        views.vendor_payment_status,
+        name="vendor_payment_status",
+    ),
     path("refund_food/<int:pk>/", views.mark_refund_food, name="refund_food"),
     path("refund_runner/<int:pk>/", views.mark_refund_runner, name="refund_runner"),
     path("accounting_page/<int:pk>/", views.accounting_page, name="accounting_page"),

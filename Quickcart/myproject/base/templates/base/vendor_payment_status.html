@@ -3,7 +3,7 @@
     hx-trigger="every 3s" hx-swap="outerHTML">
     <div class="status-card">
 
-        {% if vendor.vendor_debt %}
+        {% if payment.status == "success" %}
         <div class="status-wrapper success">
             <div class="icon-circle">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5"
@@ -17,7 +17,7 @@
                 class="btn btn-success">Home Page</a>
         </div>
 
-        {% elif %}
+        {% elif payment.status == "pending" %}
         <div class="status-wrapper pending">
             <div class="icon-circle">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5"

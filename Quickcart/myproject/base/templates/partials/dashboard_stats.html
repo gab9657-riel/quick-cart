@@ -35,6 +35,7 @@
         <small>Please clear before it exceeds KES 5000.</small>
         <div class="value">{{ vendor_debt }}</div>
     </div>
+    <p>Phone number: {{ vendor.phone|mask_phone }}</p>
     <button class="pay-btn" hx-post="{% url 'initiate_vendor_payment' runner.id %}" hx-trigger="click">
         Pay with M-Pesa
     </button>

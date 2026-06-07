@@ -90,13 +90,13 @@ def vendor_active_required(view_func):
     return wrapper
 
 
-def trigger_stk_push_vendor(vendor):
+def trigger_stk_push_vendor(vendor, reference_str):
     payload = {
         "amount": int(vendor.vendor_debt),
         "phone_number": vendor.phone,
         "channel_id": int(settings.PAYHERO_CHANNEL_ID),
         "provider": "m-pesa",
-        "external_reference": f"VENDOR-{vendor.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}",
+        "external_reference": reference_str,
         "customer_name": vendor.user.username,
         "callback_url": settings.PAYHERO_CALLBACK_URL,
     }
@@ -130,16 +130,27 @@ def initiate_vendor_payment(request, pk):
             {"error": "Please wait before requesting another payment."}, status=429
         )
 
-    response = trigger_stk_push_vendor(vendor)
+    reference_str = f"VENDOR-{vendor.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}"
+
+    response = trigger_stk_push_vendor(vendor, reference_str)
 
     if response.get("success"):
         VendorPayment.objects.create(
             vendor=vendor,
             amount=vendor.vendor_debt,
-            payhero_reference=f"VENDOR-{vendor.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}",
+            payhero_reference=reference_str,
             status="pending",
         )
-        return JsonResponse({"status": "ok"})
+        if request.headers.get("HX-Request"):
+            redirect_url = reverse(
+                "vendor_payment_status",
+                kwargs={"pk": pk, "reference_str": reference_str},
+            )
+            django_response = HttpResponse(status=204)  # 204 No Content
+            django_response["HX-Redirect"] = redirect_url
+            return django_response
+
+        return redirect("vendor_payment_status", pk=pk, reference_str=reference_str)
 
     return JsonResponse({"error": "Failed to trigger M-Pesa prompt"}, status=400)
 
@@ -387,6 +398,27 @@ def payment_status(request, pk, order_type):
         request,
         "base/main.html",
         {"content_template": "base/payment_status.html", **context},
+    )
+
+
+def vendor_payment_status(request, pk, reference_str):
+    vendor = get_object_or_404(Vendor, id=pk)
+
+    if request.user != vendor.user:
+        return HttpResponseForbidden()
+
+    payment = VendorPayment.objects.filter(
+        vendor=vendor, payhero_reference=reference_str
+    ).first()
+
+    context = {"vendor": vendor, "payment": payment}
+    if request.headers.get("HX-Request"):
+        return render(request, "base/vendor_payment_status.html", context)
+
+    return render(
+        request,
+        "base/main.html",
+        {"content_template": "base/vendor_payment_status.html", **context},
     )
 
 
