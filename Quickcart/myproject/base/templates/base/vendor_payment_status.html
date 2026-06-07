@@ -1,5 +1,5 @@
 {% load static %}
-<div class="payment-status-container" hx-push-url="true" hx-get="{% url 'payment_status' order.id order_type %}"
+<div class="payment-status-container" hx-push-url="true" hx-get="{% url 'vendor_payment_status' vendor.id %}"
     hx-trigger="every 3s" hx-swap="outerHTML">
     <div class="status-card">
 
